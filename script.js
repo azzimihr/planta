@@ -37,75 +37,83 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    let lastFrameTime = 0;
+    let lastShardFrameTime = 0;
+    let lastBackgroundFrameTime = 0;
     let wasGoalsView = false;
     let goalsMouseX = 0;
     let goalsMouseY = 0;
-        
-    function animate(timestamp) {
-        // Request the next frame immediately
-        requestAnimationFrame(animate);
-        
+
+    function animateShards(timestamp) {
+        requestAnimationFrame(animateShards);
+        if (!document.body.classList.contains('view-home')) return;
+
+        const targetFPS = mobileViewport.matches ? 30 : 48;
+        if (timestamp - lastShardFrameTime < 1000 / targetFPS) return;
+        lastShardFrameTime = timestamp;
+
+        mouseX += (targetX - mouseX) * 0.05;
+        mouseY += (targetY - mouseY) * 0.05;
+        const t = timestamp * 0.001;
+
+        shards.forEach(shard => {
+            const offset = parseFloat(shard.dataset.offset);
+            const hovered = shard.dataset.hover === 'true';
+            const baseRot = parseFloat(shard.dataset.baseRot);
+
+            const floatX = Math.sin(t * 1.1 + offset) * 25;
+            const floatY = Math.cos(t * 1.4 + offset) * 35;
+            const floatRot = Math.sin(t * 0.8 + offset) * 8;
+            const parX = mouseX * -45;
+            const parY = mouseY * -45;
+            const targetScale = hovered ? 1.12 : 1.0;
+            const hoverWobble = hovered ? Math.sin(t * 3) * 1.5 : 0;
+            const hoverPulse = hovered ? Math.sin(t * 2) * 0.01 : 0;
+
+            shard.dataset.currentScale = parseFloat(shard.dataset.currentScale) +
+                (targetScale - parseFloat(shard.dataset.currentScale)) * 0.15;
+            const currentScale = parseFloat(shard.dataset.currentScale) + hoverPulse;
+            const finalRot = baseRot + floatRot + hoverWobble;
+            shard.style.transform =
+                `translate3d(${floatX + parX}px, ${floatY + parY}px, 0) rotate(${finalRot}deg) scale(${currentScale})`;
+        });
+    }
+
+    function animateBackground(timestamp) {
+        requestAnimationFrame(animateBackground);
+
         const view = document.body;
         const isGoalsView = view.classList.contains('view-goals');
-        const targetFPS = mobileViewport.matches
-            ? 15
-            : view.classList.contains('view-home') ? 75 : isGoalsView ? 48 : 30;
+        const isHomeView = view.classList.contains('view-home');
+        const targetFPS = mobileViewport.matches ? 15 : isHomeView ? 24 : isGoalsView ? 48 : 30;
         const frameInterval = 1000 / targetFPS;
-        if (timestamp - lastFrameTime < frameInterval) return;
-        lastFrameTime = timestamp;
+        if (timestamp - lastBackgroundFrameTime < frameInterval) return;
+        lastBackgroundFrameTime = timestamp;
+
         if (isGoalsView && !wasGoalsView) {
             goalsMouseX = mouseX;
             goalsMouseY = mouseY;
         }
         wasGoalsView = isGoalsView;
 
-        // Update the scene motion at the active view's rate.
-        if (true) {
-            // Use the precise timestamp for the math instead of Date.now()
-            const t = timestamp * 0.001; 
-
-            if (!isGoalsView) {
-                mouseX += (targetX - mouseX) * 0.05;
-                mouseY += (targetY - mouseY) * 0.05;
-            }
-
-            shards.forEach(shard => {
-                const offset = parseFloat(shard.dataset.offset);
-                const hovered = shard.dataset.hover === 'true';
-                const baseRot = parseFloat(shard.dataset.baseRot);
-
-                const floatX = Math.sin(t * 1.1 + offset) * 25;
-                const floatY = Math.cos(t * 1.4 + offset) * 35;
-                const floatRot = Math.sin(t * 0.8 + offset) * 8;
-
-                const parX = mouseX * -45;
-                const parY = mouseY * -45;
-
-                let targetScale = hovered ? 1.12 : 1.0;
-                let hoverWobble = hovered ? Math.sin(t * 3) * 1.5 : 0;
-                let hoverPulse = hovered ? Math.sin(t * 2) * 0.01 : 0;
-
-                shard.dataset.currentScale = parseFloat(shard.dataset.currentScale) + (targetScale - parseFloat(shard.dataset.currentScale)) * 0.15;
-                const currentScale = parseFloat(shard.dataset.currentScale) + hoverPulse;
-
-                const finalRot = baseRot + floatRot + hoverWobble;
-                shard.style.transform = `translate3d(${floatX + parX}px, ${floatY + parY}px, 0) rotate(${finalRot}deg) scale(${currentScale})`;
-            });
-
-            shapes.forEach((shape, i) => {
-                const speed = (i + 1) * 25;
-                const rot = t * (i + 1) * 4;
-                const parallaxMouseX = isGoalsView ? goalsMouseX : mouseX;
-                const parallaxMouseY = isGoalsView ? goalsMouseY : mouseY;
-                const parallaxX = parallaxMouseX * speed;
-                const parallaxY = parallaxMouseY * speed;
-                shape.style.transform = `translate3d(${parallaxX}px, ${parallaxY}px, 0) rotate(${rot}deg)`;
-            });
+        if (!isHomeView && !isGoalsView) {
+            mouseX += (targetX - mouseX) * 0.05;
+            mouseY += (targetY - mouseY) * 0.05;
         }
+
+        const t = timestamp * 0.001;
+        shapes.forEach((shape, i) => {
+            const speed = (i + 1) * 25;
+            const rot = t * (i + 1) * 4;
+            const parallaxMouseX = isGoalsView ? goalsMouseX : mouseX;
+            const parallaxMouseY = isGoalsView ? goalsMouseY : mouseY;
+            const parallaxX = parallaxMouseX * speed;
+            const parallaxY = parallaxMouseY * speed;
+            shape.style.transform =
+                `translate3d(${parallaxX}px, ${parallaxY}px, 0) rotate(${rot}deg)`;
+        });
     }
-    // Start the loop (you don't need to pass a timestamp manually)
-    requestAnimationFrame(animate);
+    requestAnimationFrame(animateShards);
+    requestAnimationFrame(animateBackground);
 
     // --- Backtick hint opens console ---
     document.getElementById('kbd-console')?.addEventListener('click', () => {
