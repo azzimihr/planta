@@ -40,6 +40,10 @@
         setTimeout(() => panel.classList.remove('flash-error'), 500);
     }
 
+    function updateUnsavedIndicator() {
+        document.body.classList.toggle('has-unsynced-changes', Calendar.hasUnsyncedChanges());
+    }
+
     function exportJSON() {
         const state = getState();
         const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -69,12 +73,14 @@
     }
 
     function goHome() {
-        document.body.classList.remove('view-calendar');
+        document.body.classList.remove('view-calendar', 'view-goals');
         document.body.classList.add('view-home');
     }
 
     function init() {
         Calendar.load();
+        window.addEventListener('calendar-sync-state-change', updateUnsavedIndicator);
+        updateUnsavedIndicator();
         setWeekStart(getMondayOf(new Date()));
 
         document.getElementById('cal-prev').addEventListener('click', () => shiftWeek(-1));
@@ -82,17 +88,76 @@
         document.getElementById('cal-today').addEventListener('click', () => { goToday(); scrollToNow(); });
         document.getElementById('cal-back').addEventListener('click', goHome);
         document.getElementById('cal-export').addEventListener('click', exportJSON);
-        document.getElementById('cal-firebase-export').addEventListener('click', () => {
-            Calendar.firebase.exportState()
-                .then(() => window.devConsole.print('Firebase export complete.'))
+        const connectButton = document.getElementById('cal-firebase-connect');
+        const firebaseButtons = [
+            document.getElementById('cal-firebase-export'),
+            document.getElementById('cal-firebase-import'),
+            document.getElementById('cal-firebase-disconnect'),
+        ];
+        function setFirebaseConnected(connected) {
+            connectButton.hidden = connected;
+            firebaseButtons.forEach(button => { button.hidden = !connected; });
+        }
+        function runFirebaseSync(action, successMessage) {
+            const buttons = firebaseButtons.slice(0, 2);
+            if (document.body.classList.contains('is-firebase-syncing')) return;
+            buttons.forEach(button => { button.disabled = true; });
+            document.body.classList.add('is-firebase-syncing');
+            Promise.resolve()
+                .then(action)
+                .then(() => window.devConsole.print(successMessage))
                 .catch(error => {
                     window.devConsole.print(error.message || String(error), 'error');
                     flashError();
+                })
+                .finally(() => {
+                    document.body.classList.remove('is-firebase-syncing');
+                    buttons.forEach(button => { button.disabled = false; });
                 });
+        }
+
+        setFirebaseConnected(false);
+        connectButton.disabled = true;
+        Calendar.firebase.restoreConnection()
+            .then(setFirebaseConnected)
+            .catch(error => {
+                window.devConsole.print(error.message || String(error), 'error');
+            })
+            .finally(() => { connectButton.disabled = false; });
+
+        connectButton.addEventListener('click', () => {
+            connectButton.disabled = true;
+            Calendar.firebase.connect()
+                .then(connected => {
+                    if (!connected) return;
+                    setFirebaseConnected(true);
+                    window.devConsole.print('Firebase connected.');
+                })
+                .catch(error => {
+                    window.devConsole.print(error.message || String(error), 'error');
+                    flashError();
+                })
+                .finally(() => { connectButton.disabled = false; });
+        });
+
+        document.getElementById('cal-firebase-export').addEventListener('click', () => {
+            runFirebaseSync(
+                () => Calendar.firebase.exportState(),
+                'Firebase export complete.'
+            );
         });
         document.getElementById('cal-firebase-import').addEventListener('click', () => {
-            Calendar.firebase.importState()
-                .then(() => window.devConsole.print('Firebase import complete.'))
+            runFirebaseSync(
+                () => Calendar.firebase.importState(),
+                'Firebase import complete.'
+            );
+        });
+        document.getElementById('cal-firebase-disconnect').addEventListener('click', () => {
+            Calendar.firebase.disconnect()
+                .then(() => {
+                    setFirebaseConnected(false);
+                    window.devConsole.print('Firebase disconnected. Calendar data was kept locally.');
+                })
                 .catch(error => {
                     window.devConsole.print(error.message || String(error), 'error');
                     flashError();
@@ -135,7 +200,7 @@
     }
 
     function show() {
-        document.body.classList.remove('view-home');
+        document.body.classList.remove('view-home', 'view-goals');
         document.body.classList.add('view-calendar');
         setWeekStart(getMondayOf(new Date()));
         render();

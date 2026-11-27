@@ -48,6 +48,13 @@
     --cal-shape-1-color: #0026ffa8; /* Translucent lime */
     --cal-shape-2-color: #3f2afaa9; /* Translucent purple */
     --cal-shape-3-color: #0b75ff94;
+
+    /* --- Goals scene palette (background + shapes when goals are open) --- */
+    --goals-bg-navy: #acacac;
+    --goals-bg-navy-light: #c8c8c8;
+    --goals-shape-1-color: #707070c7;
+    --goals-shape-2-color: #888888c0;
+    --goals-shape-3-color: #626262c1;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -59,6 +66,12 @@ body {
     height: 100vh;
     overflow: hidden;
     cursor: crosshair; 
+    transition:
+        --bg-navy 0.6s ease,
+        --bg-navy-light 0.6s ease,
+        --shape-1-color 0.6s ease,
+        --shape-2-color 0.6s ease,
+        --shape-3-color 0.6s ease;
 }
 
 /* --- Background Layers --- */
@@ -237,6 +250,7 @@ kbd {
     transition: opacity 0.45s ease;
 }
 body.view-home .calendar-view      { opacity: 0; pointer-events: none; }
+body.view-goals .calendar-view     { opacity: 0; pointer-events: none; }
 body.view-calendar .mind-space     { opacity: 0; pointer-events: none; }
 body.view-calendar .calendar-view  { opacity: 1; pointer-events: auto; }
 
@@ -248,12 +262,12 @@ body.view-calendar {
     --shape-3-color:  var(--cal-shape-3-color);
 }
 
-.bg-base {
-    transition: background 0.6s ease;
-}
-
-.shape {
-    transition: background 0.6s ease;
+body.view-goals {
+    --bg-navy:        var(--goals-bg-navy);
+    --bg-navy-light:  var(--goals-bg-navy-light);
+    --shape-1-color:  var(--goals-shape-1-color);
+    --shape-2-color:  var(--goals-shape-2-color);
+    --shape-3-color:  var(--goals-shape-3-color);
 }
 
 #kbd-console {

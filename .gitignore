@@ -1,2 +1,3 @@
 creds.txt
 firebase-config.json
+__pycache__/

@@ -80,13 +80,31 @@ def canonical_hash(value):
 def validate_calendar(value):
     if not isinstance(value, dict) or value.get("version") != STATE_VERSION:
         raise ValueError("unsupported calendar version")
-    for field in ("weekly", "dated", "templates", "overrides", "lengthOverrides"):
-        if field not in value:
-            value[field] = {} if field in ("templates", "overrides", "lengthOverrides") else []
-    if not isinstance(value["weekly"], list) or not isinstance(value["dated"], list):
+    for field in ("templates", "overrides", "lengthOverrides", "distances"):
+        field_value = value.get(field)
+        if not isinstance(field_value, dict):
+            if field == "templates" and isinstance(field_value, list):
+                converted = {}
+                for item in field_value:
+                    if isinstance(item, dict) and isinstance(item.get("name"), str):
+                        converted[item["name"]] = item
+                value[field] = converted
+            else:
+                value[field] = {}
+    if not isinstance(value.get("weekly"), list) or not isinstance(value.get("dated"), list):
         raise ValueError("weekly and dated must be arrays")
-    if not isinstance(value["templates"], dict):
-        raise ValueError("templates must be an object")
+    for field in ("weekly", "dated"):
+        value[field] = [item for item in value[field] if isinstance(item, dict)]
+        for event in value[field]:
+            alarms = event.get("alarms")
+            if isinstance(alarms, list):
+                event["alarms"] = {
+                    str(index): enabled
+                    for index, enabled in enumerate(alarms)
+                    if index > 0 and enabled is True
+                }
+            elif alarms is not None and not isinstance(alarms, dict):
+                event["alarms"] = {}
     return value
 
 
@@ -146,6 +164,8 @@ def setup_auth():
 
 def fetch_calendar():
     auth = load_json(AUTH_FILE, {})
+    if not isinstance(auth, dict):
+        auth = {}
     refresh_token = auth.get("refreshToken")
     if not refresh_token:
         raise RuntimeError(f"run --setup-auth first; missing {AUTH_FILE}")
@@ -183,11 +203,11 @@ def parse_time(value):
 def event_occurrences(calendar, now):
     end_of_window = now + dt.timedelta(hours=WINDOW_HOURS)
     occurrences = {}
-    overrides = calendar.get("overrides", {})
+    overrides = calendar.get("overrides", {}) if isinstance(calendar.get("overrides"), dict) else {}
     weekly = calendar.get("weekly", [])
     dated = calendar.get("dated", [])
-    distances = calendar.get("distances", {})
-    templates = calendar.get("templates", {})
+    distances = calendar.get("distances", {}) if isinstance(calendar.get("distances"), dict) else {}
+    templates = calendar.get("templates", {}) if isinstance(calendar.get("templates"), dict) else {}
 
     for day_offset in range(3):
         date = (now + dt.timedelta(days=day_offset)).date()
@@ -195,30 +215,41 @@ def event_occurrences(calendar, now):
         dow = date.isoweekday()
         disabled = set(overrides.get(iso, []))
         events = []
+        alarm_events = []
 
         for event in weekly:
+            if not isinstance(event, dict):
+                continue
             if event.get("id") in disabled or dow not in event.get("days", []):
                 continue
-            if not event.get("alarms", {}).get(str(dow), False):
-                continue
             events.append(event)
+            alarms = event.get("alarms")
+            if isinstance(alarms, dict) and alarms.get(str(dow), False):
+                alarm_events.append(event)
 
         for event in dated:
-            if event.get("date") != iso or event.get("alarm") is not True:
+            if not isinstance(event, dict):
+                continue
+            if event.get("date") != iso:
                 continue
             events.append(event)
+            if event.get("alarm") is True:
+                alarm_events.append(event)
 
         events.sort(key=safe_event_start)
+        alarm_ids = {str(event.get("id")) for event in alarm_events}
         previous_location = "dorm"
         for event in events:
-            location = (
-                templates.get(event.get("template"), {}).get("location")
-                if event.get("template") in templates
-                else event.get("location")
-            )
+            template = templates.get(event.get("template")) if event.get("template") in templates else None
+            if isinstance(template, dict):
+                location = template.get("location")
+            else:
+                location = event.get("location")
             travel = distance_minutes(distances, previous_location, location)
             if location:
                 previous_location = location
+            if str(event.get("id")) not in alarm_ids:
+                continue
             add_occurrence(
                 occurrences,
                 event,
@@ -287,8 +318,9 @@ def run_am(action, alarm):
     else:
         command = [
             "am", "start", "-a", "android.intent.action.DISMISS_ALARM",
-            "--ei", "android.intent.extra.alarm.SEARCH_MODE", "1",
+            "--es", "android.intent.extra.alarm.SEARCH_MODE", "android.label",
             "--es", "android.intent.extra.alarm.MESSAGE", alarm["label"],
+            "--ez", "android.intent.extra.alarm.SKIP_UI", "true",
         ]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
@@ -304,7 +336,17 @@ def reconcile(calendar):
     for key, old in list(managed.items()):
         if key not in desired or desired[key] != old:
             run_am("dismiss", old)
-            log(f"dismissed {old['label']} ({key})")
+            subprocess.run(
+                [
+                    "am", "start",
+                    "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.HOME",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            log(f"requested dismiss for {old['label']} ({key}); Google Clock may require UI confirmation")
             del managed[key]
 
     for key, alarm in desired.items():
@@ -328,8 +370,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--setup-auth", action="store_true")
     args = parser.parse_args()
+    wake_lock = None
     acquire_lock()
     try:
+        if not args.setup_auth:
+            wake_lock = subprocess.run(
+                ["termux-wake-lock"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            log("scheduler wake lock requested")
+            log("calendar job started")
+
         if args.setup_auth:
             setup_auth()
             return
@@ -347,7 +400,15 @@ def main():
             log("no valid local calendar snapshot; nothing to reconcile")
             return
         reconcile(validate_calendar(calendar))
+        log("calendar job completed")
     finally:
+        if wake_lock is not None:
+            subprocess.run(
+                ["termux-wake-unlock"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
         try:
             LOCK_DIR.rmdir()
         except OSError:

@@ -14,7 +14,7 @@
     --cal-event-alpha:          0.95;
     --cal-event-overlap-alpha:  0.68;
     --cal-hour-height:          40px;   /* minimum; JS grows this if needed */
-    --cal-gutter:               62px;
+    --cal-gutter:               44px;
     --cal-head-h:               44px;
     --cal-corner-cut:           56px;
     --cal-dot-size:             0px;
@@ -56,7 +56,7 @@
 
 /* --- Sidebar --- */
 .cal-side {
-    width: 120px;
+    width: 150px;
     padding: 1.5rem 1.1rem;
     display: flex;
     flex-direction: column;
@@ -100,7 +100,7 @@
 .cal-side-btn-firebase:hover {
     background: #d97706;
     color: #1f1300;
-    border-color: #ffb347;
+    border-color: #d97706;
 }
 
 .cal-side-divider {
@@ -247,7 +247,73 @@
     bottom: -1px; left: 0; right: 0; height: 2px;
     background: var(--cal-accent);
 }
-.cal-head-corner { border-left: none; }
+.cal-head-corner {
+    display: grid;
+    place-items: center;
+    border-left: none;
+}
+.cal-head-status { display: none; }
+body.is-firebase-syncing .cal-head-status {
+    display: block;
+    width: 20px;
+    height: 20px;
+    box-sizing: border-box;
+    border: 2px solid var(--cal-accent-soft);
+    border-top-color: var(--cal-accent);
+    border-radius: 50%;
+    animation: calSyncSpin 0.7s linear infinite;
+}
+body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status {
+    display: grid;
+    place-items: center;
+    position: relative;
+    width: 22px;
+    height: 22px;
+    box-sizing: border-box;
+    border: 2px solid #ff3939;
+    border-radius: 50%;
+    animation: calUnsavedPulse 2.4s ease-in-out 0.35s infinite;
+}
+body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark {
+    display: block;
+    position: relative;
+    width: 2px;
+    height: 12px;
+    animation: calUnsavedPulse 2.4s ease-in-out infinite;
+}
+body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 2px;
+    height: 8px;
+    border-radius: 2px;
+    background: #ff3939;
+}
+body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 2px;
+    height: 2px;
+    border-radius: 50%;
+    background: #ff3939;
+}
+@keyframes calUnsavedPulse {
+    0%, 100% {
+        opacity: 0.88;
+        transform: scale(0.94);
+    }
+    50% {
+        opacity: 1;
+        transform: scale(1.06);
+    }
+}
+@keyframes calSyncSpin {
+    to { transform: rotate(360deg); }
+}
 
 .cal-grid {
     display: grid;

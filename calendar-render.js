@@ -121,7 +121,7 @@ Calendar.render = (() => {
         const todayISO = fmtDateISO(today);
 
         /* --- Pinned day headers --- */
-        let headHtml = '<div class="cal-head cal-head-corner"></div>';
+        let headHtml = '<div class="cal-head cal-head-corner"><span class="cal-head-status" aria-hidden="true"><span class="cal-head-status-mark"></span></span></div>';
         for (const dow of visibleDays) {
             const date = new Date(ws);
             date.setDate(date.getDate() + (dow - 1)); // dow 1 = Monday
@@ -133,7 +133,7 @@ Calendar.render = (() => {
         /* --- Grid body --- */
         let html = '<div class="cal-gutter">';
         for (let h = startHour; h < endHour; h++) {
-            html += `<div class="cal-hour">${String(h).padStart(2,'0')}:00</div>`;
+            html += `<div class="cal-hour">${String(h).padStart(2,'0')}</div>`;
         }
         html += '</div>';
 

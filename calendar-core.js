@@ -2,6 +2,7 @@
 
 const Calendar = (() => {
     const STORAGE_KEY = 'dashboard.calendar';
+    const FIREBASE_UNSYNCED_KEY = 'dashboard.firebase.unsynced';
     const VERSION = 1;
 
     const DEFAULT_STATE = () => ({
@@ -22,6 +23,39 @@ const Calendar = (() => {
     let state = DEFAULT_STATE();
     let nextId = 1;
     let weekStart = null;
+    let firebaseUnsynced = null;
+    let saveRevision = 0;
+
+    function setFirebaseUnsynced(unsynced) {
+        firebaseUnsynced = unsynced;
+        try {
+            if (unsynced) localStorage.setItem(FIREBASE_UNSYNCED_KEY, 'true');
+            else localStorage.removeItem(FIREBASE_UNSYNCED_KEY);
+        } catch (e) {
+            console.warn('[calendar] sync status save failed', e);
+        }
+        window.dispatchEvent(new Event('calendar-sync-state-change'));
+    }
+
+    function hasUnsyncedChanges() {
+        if (firebaseUnsynced !== null) return firebaseUnsynced;
+        try {
+            firebaseUnsynced = localStorage.getItem(FIREBASE_UNSYNCED_KEY) === 'true';
+        } catch (e) {
+            console.warn('[calendar] sync status load failed', e);
+            firebaseUnsynced = false;
+        }
+        return firebaseUnsynced;
+    }
+
+    function markFirebaseSynced(revision) {
+        if (revision === saveRevision) setFirebaseUnsynced(false);
+    }
+
+    function markFirebaseUnsynced() {
+        saveRevision++;
+        setFirebaseUnsynced(true);
+    }
 
     class ParseError extends Error {}
 
@@ -276,6 +310,7 @@ const Calendar = (() => {
             if (current) localStorage.setItem(STORAGE_KEY + '.bak', current);
             localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (e) { console.warn('[calendar] save failed', e); }
+        markFirebaseUnsynced();
     }
     function replaceState(newState) {
         state = normalizeState(newState);
@@ -289,15 +324,27 @@ const Calendar = (() => {
         const normalized = {
             ...defaults,
             ...source,
-            distances: source.distances && typeof source.distances === 'object' ? source.distances : {},
-            templates: source.templates && typeof source.templates === 'object' ? source.templates : {},
+            distances: source.distances && typeof source.distances === 'object' && !Array.isArray(source.distances)
+                ? source.distances : {},
+            templates: source.templates && typeof source.templates === 'object' && !Array.isArray(source.templates)
+                ? source.templates : {},
             weekly: Array.isArray(source.weekly) ? source.weekly : [],
             dated: Array.isArray(source.dated) ? source.dated : [],
-            overrides: source.overrides && typeof source.overrides === 'object' ? source.overrides : {},
-            lengthOverrides: source.lengthOverrides && typeof source.lengthOverrides === 'object'
+            overrides: source.overrides && typeof source.overrides === 'object' && !Array.isArray(source.overrides)
+                ? source.overrides : {},
+            lengthOverrides: source.lengthOverrides && typeof source.lengthOverrides === 'object' && !Array.isArray(source.lengthOverrides)
                 ? source.lengthOverrides : {},
             view: { ...defaults.view, ...(source.view || {}) },
         };
+
+        if (Array.isArray(source.templates)) {
+            normalized.templates = {};
+            for (const template of source.templates) {
+                if (template && typeof template === 'object' && typeof template.name === 'string') {
+                    normalized.templates[template.name] = template;
+                }
+            }
+        }
 
         for (const template of Object.values(normalized.templates)) {
             if (!Array.isArray(template.items)) template.items = [];
@@ -306,7 +353,14 @@ const Calendar = (() => {
         }
         for (const event of [...normalized.weekly, ...normalized.dated]) {
             if (event.days) {
-                if (!event.alarms || typeof event.alarms !== 'object') event.alarms = {};
+                if (Array.isArray(event.alarms)) {
+                    event.alarms = Object.fromEntries(
+                        event.alarms.map((enabled, index) => [String(index), enabled === true])
+                            .filter(([, enabled]) => enabled)
+                    );
+                } else if (!event.alarms || typeof event.alarms !== 'object') {
+                    event.alarms = {};
+                }
             } else {
                 event.alarm = event.alarm === true;
             }
@@ -333,6 +387,8 @@ const Calendar = (() => {
 
         getState: () => state,
         replaceState, load, save,
+        hasUnsyncedChanges, getSaveRevision: () => saveRevision,
+        markFirebaseUnsynced, markFirebaseSynced,
         nextEventId,
 
         getWeekStart: ensureWeekStart,

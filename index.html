@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="console.css">
     <link rel="stylesheet" href="calendar.css">
+    <link rel="stylesheet" href="goals.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Anton&family=Rajdhani:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -37,9 +38,9 @@
             <span class="num mono">01</span>
             <span class="title">CALENDAR</span>
         </button>
-        <button class="menu-shard shard-2" data-target="music">
+        <button class="menu-shard shard-2" data-target="goals">
             <span class="num mono">02</span>
-            <span class="title">MUSIC</span>
+            <span class="title">GOALS</span>
         </button>
         <button class="menu-shard shard-3" data-target="library">
             <span class="num mono">03</span>
@@ -55,6 +56,29 @@
         </div>
     </div>
 
+    <!-- GOALS -->
+    <main class="goals-view" id="view-goals" aria-label="Goals">
+        <button class="goals-top-button" id="goals-back" type="button">home</button>
+        <h1 class="goals-screen-title">Goals</h1>
+        <button class="goals-archive-open" id="goals-archive-open" type="button"
+                aria-label="Open archive" aria-expanded="false" title="Archive">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 4h18v4H3zM5 8v12h14V8M12 10v7m-3-3 3 3 3-3"/>
+            </svg>
+        </button>
+        <div class="goals-board" id="goals-board"></div>
+        <div class="goals-archive-overlay" id="goals-archive" hidden>
+            <section class="goals-archive-panel" role="dialog" aria-modal="true" aria-labelledby="goals-archive-title">
+                <header class="goals-archive-header">
+                    <h2 id="goals-archive-title">Archive</h2>
+                    <button class="goals-archive-close" id="goals-archive-close" type="button"
+                            aria-label="Close archive">×</button>
+                </header>
+                <div class="goals-archive-list" id="goals-archive-list"></div>
+            </section>
+        </div>
+    </main>
+
         <!-- CALENDAR -->
     <div class="calendar-view" id="view-calendar">
         <div class="cal-panel">
@@ -63,8 +87,10 @@
                 <button class="cal-side-btn" id="cal-today">today</button>
                 <button class="cal-side-btn" id="cal-export">export</button>
                 <button class="cal-side-btn" id="cal-import">import</button>
-                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-export">fb export</button>
-                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-import">fb import</button>
+                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-connect">connect</button>
+                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-export" hidden>fb export</button>
+                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-import" hidden>fb import</button>
+                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-disconnect" hidden>disconnect</button>
                 <button class="cal-side-btn cal-side-btn-danger" id="cal-dump">dump</button>
                 <div class="cal-side-spacer"></div>
                 <div class="cal-side-legend" id="cal-legend"></div>
@@ -89,11 +115,13 @@
     <script src="calendar-core.js"></script>
     <script src="calendar-commands.js"></script>
     <script src="calendar-render.js"></script>
+    <script src="goals-core.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
     <script src="calendar-firebase.js"></script>
     <script src="calendar-ui.js"></script>
+    <script src="goals-ui.js"></script>
     <script src="script.js"></script>
 </body>
 </html>

@@ -36,25 +36,38 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-        let lastFrameTime = 0;
-    const targetFPS = 30;
-    const frameInterval = 1000 / targetFPS; // ~33.33ms
-
+    let lastFrameTime = 0;
+    let wasGoalsView = false;
+    let goalsMouseX = 0;
+    let goalsMouseY = 0;
+        
     function animate(timestamp) {
         // Request the next frame immediately
         requestAnimationFrame(animate);
-
-        // Throttle the physics math to 30fps
+        
+        const view = document.body;
+        const isGoalsView = view.classList.contains('view-goals');
+        const targetFPS = view.classList.contains('view-home')
+            ? 75
+            : isGoalsView ? 30 : 30;
+        const frameInterval = 1000 / targetFPS;
         if (timestamp - lastFrameTime < frameInterval) return;
         lastFrameTime = timestamp;
+        if (isGoalsView && !wasGoalsView) {
+            goalsMouseX = mouseX;
+            goalsMouseY = mouseY;
+        }
+        wasGoalsView = isGoalsView;
 
-        // Only run the math if we are on the home screen
-        if (document.body.classList.contains('view-home')) {
+        // Update the scene motion at the active view's rate.
+        if (true) {
             // Use the precise timestamp for the math instead of Date.now()
             const t = timestamp * 0.001; 
 
-            mouseX += (targetX - mouseX) * 0.05;
-            mouseY += (targetY - mouseY) * 0.05;
+            if (!isGoalsView) {
+                mouseX += (targetX - mouseX) * 0.05;
+                mouseY += (targetY - mouseY) * 0.05;
+            }
 
             shards.forEach(shard => {
                 const offset = parseFloat(shard.dataset.offset);
@@ -82,7 +95,11 @@ document.addEventListener('DOMContentLoaded', () => {
             shapes.forEach((shape, i) => {
                 const speed = (i + 1) * 25;
                 const rot = t * (i + 1) * 4;
-                shape.style.transform = `translate3d(${mouseX * speed}px, ${mouseY * speed}px, 0) rotate(${rot}deg)`;
+                const parallaxMouseX = isGoalsView ? goalsMouseX : mouseX;
+                const parallaxMouseY = isGoalsView ? goalsMouseY : mouseY;
+                const parallaxX = parallaxMouseX * speed;
+                const parallaxY = parallaxMouseY * speed;
+                shape.style.transform = `translate3d(${parallaxX}px, ${parallaxY}px, 0) rotate(${rot}deg)`;
             });
         }
     }
@@ -98,10 +115,13 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.menu-shard').forEach(shard => {
         shard.addEventListener('click', () => {
             if (shard.dataset.target === 'calendar') Calendar.show();
+            if (shard.dataset.target === 'goals') GoalsUI.show();
         });
     });
 
     // --- Calendar command registration ---
+    Goals.init();
+    GoalsUI.init();
     Calendar.init();
     const dc = window.devConsole;
 
