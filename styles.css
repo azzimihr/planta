@@ -52,9 +52,10 @@
     /* --- Goals scene palette (background + shapes when goals are open) --- */
     --goals-bg-navy: #acacac;
     --goals-bg-navy-light: #c8c8c8;
-    --goals-shape-1-color: #707070c7;
-    --goals-shape-2-color: #888888c0;
-    --goals-shape-3-color: #626262c1;
+    --goals-shape-1-color: #a2a2a2;
+    --goals-shape-2-color: #a2a2a2;
+    --goals-shape-3-color: #545454;
+    --goals-gradient-base-share: 75%;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -65,7 +66,6 @@ body {
     font-family: var(--font-main);
     height: 100vh;
     overflow: hidden;
-    cursor: crosshair; 
     transition:
         --bg-navy 0.6s ease,
         --bg-navy-light 0.6s ease,
@@ -117,6 +117,54 @@ body {
     transform: rotate(45deg);
 }
 
+body.view-goals .shape-1 {
+    background: linear-gradient(
+        135deg,
+        color-mix(
+            in srgb,
+            var(--goals-shape-1-color) var(--goals-gradient-base-share),
+            white calc(100% - var(--goals-gradient-base-share))
+        ),
+        color-mix(
+            in srgb,
+            var(--goals-shape-1-color) var(--goals-gradient-base-share),
+            black calc(100% - var(--goals-gradient-base-share))
+        )
+    );
+}
+
+body.view-goals .shape-2 {
+    background: linear-gradient(
+        180deg,
+        color-mix(
+            in srgb,
+            var(--goals-shape-2-color) var(--goals-gradient-base-share),
+            white calc(100% - var(--goals-gradient-base-share))
+        ),
+        color-mix(
+            in srgb,
+            var(--goals-shape-2-color) var(--goals-gradient-base-share),
+            black calc(100% - var(--goals-gradient-base-share))
+        )
+    );
+}
+
+body.view-goals .shape-3 {
+    background: linear-gradient(
+        100deg,
+        color-mix(
+            in srgb,
+            var(--goals-shape-3-color) var(--goals-gradient-base-share),
+            white calc(100% - var(--goals-gradient-base-share))
+        ),
+        color-mix(
+            in srgb,
+            var(--goals-shape-3-color) var(--goals-gradient-base-share),
+            black calc(100% - var(--goals-gradient-base-share))
+        )
+    );
+}
+
 .bg-glass {
     position: absolute;
     inset: 0;
@@ -125,6 +173,13 @@ body {
     -webkit-backdrop-filter: blur(8px);
     z-index: 2;
     pointer-events: none;
+}
+
+@media (max-width: 680px) {
+    .bg-glass {
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+    }
 }
 
 .mind-space {

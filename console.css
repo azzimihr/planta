@@ -190,3 +190,10 @@ dev-console.open {
     letter-spacing: 0.5px;
     caret-color: var(--console-prompt);
 }
+
+@media (max-width: 680px) {
+    dev-console {
+        backdrop-filter: blur(min(var(--console-blur), 4px));
+        -webkit-backdrop-filter: blur(min(var(--console-blur), 4px));
+    }
+}

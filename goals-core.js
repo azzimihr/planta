@@ -2,7 +2,7 @@
 
 const Goals = (() => {
     const STORAGE_KEY = 'dashboard.goals';
-    const VERSION = 1;
+    const VERSION = 2;
     const LISTS = [
         { id: 'material', title: 'Material' },
         { id: 'informational', title: 'Informational' },
@@ -10,18 +10,13 @@ const Goals = (() => {
         { id: 'obligations', title: 'Obligations' },
     ];
     const LIST_IDS = new Set(LISTS.map(list => list.id));
-    const SECTIONS = new Set(['inProgress', 'planTo']);
-
     let state = defaultState();
     let idCounter = 0;
 
     function defaultState() {
         return {
             version: VERSION,
-            lists: Object.fromEntries(LISTS.map(({ id }) => [id, {
-                inProgress: [],
-                planTo: [],
-            }])),
+            lists: Object.fromEntries(LISTS.map(({ id }) => [id, { cards: [] }])),
             archive: [],
         };
     }
@@ -42,7 +37,7 @@ const Goals = (() => {
     }
 
     function normalizeState(input) {
-        if (!input || typeof input !== 'object' || input.version !== VERSION)
+        if (!input || typeof input !== 'object' || ![1, VERSION].includes(input.version))
             throw new Error('bad Firebase goals data');
 
         const normalized = defaultState();
@@ -51,11 +46,15 @@ const Goals = (() => {
         for (const { id } of LISTS) {
             const source = sourceLists[id] && typeof sourceLists[id] === 'object'
                 ? sourceLists[id] : {};
-            for (const section of SECTIONS) {
-                normalized.lists[id][section] = Array.isArray(source[section])
-                    ? source[section].map(normalizeCard).filter(Boolean)
-                    : [];
-            }
+            const cards = input.version === 1
+                ? [
+                    ...(Array.isArray(source.inProgress) ? source.inProgress : []),
+                    ...(Array.isArray(source.planTo) ? source.planTo : []),
+                ]
+                : source.cards;
+            normalized.lists[id].cards = Array.isArray(cards)
+                ? cards.map(normalizeCard).filter(Boolean)
+                : [];
         }
 
         if (Array.isArray(input.archive)) {
@@ -84,7 +83,9 @@ const Goals = (() => {
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
             if (raw) {
-                state = normalizeState(JSON.parse(raw));
+                const stored = JSON.parse(raw);
+                state = normalizeState(stored);
+                if (stored.version !== VERSION) persist(false);
                 return;
             }
         } catch (error) {
@@ -93,31 +94,30 @@ const Goals = (() => {
         state = defaultState();
     }
 
-    function addCard(listId, section, text) {
-        if (!LIST_IDS.has(listId) || !SECTIONS.has(section))
-            throw new Error('Invalid goals list or section');
+    function addCard(listId, text) {
+        if (!LIST_IDS.has(listId))
+            throw new Error('Invalid goals list');
         if (typeof text !== 'string' || !text.trim()) return false;
-        state.lists[listId][section].push({ id: createId(), text: text.trim() });
+        state.lists[listId].cards.push({ id: createId(), text: text.trim() });
         persist();
         return true;
     }
 
-    function moveCard(cardId, fromList, fromSection, toList, toSection) {
-        if (!LIST_IDS.has(fromList) || !LIST_IDS.has(toList) ||
-            !SECTIONS.has(fromSection) || !SECTIONS.has(toSection)) return false;
-        if (fromList === toList && fromSection === toSection) return false;
-        const source = state.lists[fromList][fromSection];
+    function moveCard(cardId, fromList, toList) {
+        if (!LIST_IDS.has(fromList) || !LIST_IDS.has(toList) || fromList === toList)
+            return false;
+        const source = state.lists[fromList].cards;
         const index = source.findIndex(card => card.id === cardId);
         if (index < 0) return false;
         const [card] = source.splice(index, 1);
-        state.lists[toList][toSection].push(card);
+        state.lists[toList].cards.push(card);
         persist();
         return true;
     }
 
-    function archiveCard(cardId, listId, section) {
-        if (!LIST_IDS.has(listId) || !SECTIONS.has(section)) return false;
-        const cards = state.lists[listId][section];
+    function archiveCard(cardId, listId) {
+        if (!LIST_IDS.has(listId)) return false;
+        const cards = state.lists[listId].cards;
         const index = cards.findIndex(card => card.id === cardId);
         if (index < 0) return false;
         const [card] = cards.splice(index, 1);
@@ -133,7 +133,7 @@ const Goals = (() => {
         );
         if (index < 0) return false;
         const [card] = state.archive.splice(index, 1);
-        state.lists[listId].planTo.push({ id: card.id, text: card.text });
+        state.lists[listId].cards.push({ id: card.id, text: card.text });
         persist();
         return true;
     }
@@ -144,10 +144,8 @@ const Goals = (() => {
     }
 
     function isEmpty() {
-        return state.archive.length === 0 && LISTS.every(({ id }) =>
-            state.lists[id].inProgress.length === 0 &&
-            state.lists[id].planTo.length === 0
-        );
+        return state.archive.length === 0 &&
+            LISTS.every(({ id }) => state.lists[id].cards.length === 0);
     }
 
     return {

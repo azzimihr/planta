@@ -13,6 +13,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Floaty Physics Engine ---
     const shards = document.querySelectorAll('.menu-shard');
     const shapes = document.querySelectorAll('.shape');
+    const mobileViewport = window.matchMedia('(max-width: 680px)');
 
     let mouseX = 0, mouseY = 0;
     let targetX = 0, targetY = 0;
@@ -47,9 +48,9 @@ document.addEventListener('DOMContentLoaded', () => {
         
         const view = document.body;
         const isGoalsView = view.classList.contains('view-goals');
-        const targetFPS = view.classList.contains('view-home')
-            ? 75
-            : isGoalsView ? 30 : 30;
+        const targetFPS = mobileViewport.matches
+            ? 15
+            : view.classList.contains('view-home') ? 75 : isGoalsView ? 48 : 30;
         const frameInterval = 1000 / targetFPS;
         if (timestamp - lastFrameTime < frameInterval) return;
         lastFrameTime = timestamp;

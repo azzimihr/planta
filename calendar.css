@@ -614,3 +614,14 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
 }
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;600&display=swap');
+
+@media (max-width: 680px) {
+    .cal-panel {
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+    }
+    .cal-day-head {
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+    }
+}
