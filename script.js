@@ -39,9 +39,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let lastShardFrameTime = 0;
     let lastBackgroundFrameTime = 0;
-    let wasGoalsView = false;
-    let goalsMouseX = 0;
-    let goalsMouseY = 0;
 
     function animateShards(timestamp) {
         requestAnimationFrame(animateShards);
@@ -50,6 +47,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const targetFPS = mobileViewport.matches ? 30 : 48;
         if (timestamp - lastShardFrameTime < 1000 / targetFPS) return;
         lastShardFrameTime = timestamp;
+
+        if (mobileViewport.matches) {
+            shards.forEach(shard => shard.style.transform = 'none');
+            return;
+        }
 
         mouseX += (targetX - mouseX) * 0.05;
         mouseY += (targetY - mouseY) * 0.05;
@@ -83,19 +85,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const view = document.body;
         const isGoalsView = view.classList.contains('view-goals');
+        if (isGoalsView) return;
+
         const isHomeView = view.classList.contains('view-home');
-        const targetFPS = mobileViewport.matches ? 15 : isHomeView ? 24 : isGoalsView ? 48 : 30;
+        const targetFPS = mobileViewport.matches ? 15 : isHomeView ? 24 : 30;
         const frameInterval = 1000 / targetFPS;
         if (timestamp - lastBackgroundFrameTime < frameInterval) return;
         lastBackgroundFrameTime = timestamp;
 
-        if (isGoalsView && !wasGoalsView) {
-            goalsMouseX = mouseX;
-            goalsMouseY = mouseY;
-        }
-        wasGoalsView = isGoalsView;
-
-        if (!isHomeView && !isGoalsView) {
+        if (!isHomeView) {
             mouseX += (targetX - mouseX) * 0.05;
             mouseY += (targetY - mouseY) * 0.05;
         }
@@ -104,10 +102,8 @@ document.addEventListener('DOMContentLoaded', () => {
         shapes.forEach((shape, i) => {
             const speed = (i + 1) * 25;
             const rot = t * (i + 1) * 4;
-            const parallaxMouseX = isGoalsView ? goalsMouseX : mouseX;
-            const parallaxMouseY = isGoalsView ? goalsMouseY : mouseY;
-            const parallaxX = parallaxMouseX * speed;
-            const parallaxY = parallaxMouseY * speed;
+            const parallaxX = mouseX * speed;
+            const parallaxY = mouseY * speed;
             shape.style.transform =
                 `translate3d(${parallaxX}px, ${parallaxY}px, 0) rotate(${rot}deg)`;
         });
@@ -117,7 +113,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Backtick hint opens console ---
     document.getElementById('kbd-console')?.addEventListener('click', () => {
-        window.devConsole?.toggle(true);
+        window.devConsole?.toggle();
     });
 
     // --- Shard → view wiring ---
@@ -125,6 +121,7 @@ document.addEventListener('DOMContentLoaded', () => {
         shard.addEventListener('click', () => {
             if (shard.dataset.target === 'calendar') Calendar.show();
             if (shard.dataset.target === 'goals') GoalsUI.show();
+            if (shard.dataset.target === 'terminal') window.devConsole?.toggle();
         });
     });
 
@@ -138,23 +135,32 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             fn(...args);
         } catch (e) {
-            if (e instanceof Calendar.ParseError) {
-                dc.print('invalid command', 'error');
-            } else {
-                dc.print(e.message || String(e), 'error');
-            }
+            dc.print(e?.message || String(e), 'error');
             Calendar.flashError();
         }
     };
 
-    const printDispatch = run((kind, name) => {
-        if (kind === 'ev')            Calendar.cmd.printEvent(name);
-        else if (kind === 'template') Calendar.cmd.printTemplate(name);
-        else if (kind === 'distances')Calendar.cmd.printDistances();
-        else throw new Calendar.ParseError(`unknown print target: ${kind}`);
+    const printDispatch = run((...args) => {
+        const usage = 'usage: print event [name] | template [name] | distances';
+        if (args.length < 1 || args.length > 2)
+            throw new Calendar.ParseError(usage);
+
+        const [target, name] = args;
+        if (['e', 'ev', 'event'].includes(target)) {
+            if (name === undefined) Calendar.cmd.printAllEvents();
+            else Calendar.cmd.printEvent(name);
+        } else if (['t', 'temp', 'template'].includes(target)) {
+            if (name === undefined) Calendar.cmd.printAllTemplates();
+            else Calendar.cmd.printTemplate(name);
+        } else if (['d', 'dist', 'distance', 'distances'].includes(target)) {
+            if (name !== undefined) throw new Calendar.ParseError(usage);
+            Calendar.cmd.printDistances();
+        } else {
+            throw new Calendar.ParseError(usage);
+        }
     });
 
-    dc.registerCommand('distance', run((pair, dist) => Calendar.cmd.addDistance(pair, dist)));
+    dc.registerCommand('distance', run((...a) => Calendar.cmd.addDistance(a)));
     dc.registerCommand('template', run((...a) => Calendar.cmd.addTemplate(a)));
     dc.registerCommand('add',      run((...a) => Calendar.cmd.addEvent(a)));
     dc.registerCommand('a', run((...a) => Calendar.cmd.addCompact(a)));
@@ -162,25 +168,22 @@ document.addEventListener('DOMContentLoaded', () => {
     dc.registerCommand('t',        run((...a) => Calendar.cmd.addTemplatedCompact(a)));
     dc.registerCommand('item',     run((...a) => Calendar.cmd.item(a)));
     dc.registerCommand('length',   run((...a) => Calendar.cmd.setLength(a)));
+    dc.registerCommand('len',      run((...a) => Calendar.cmd.setLength(a)));
+    dc.registerCommand('retime',   run((...a) => Calendar.cmd.setLength(a)));
+    dc.registerCommand('color',    run((...a) => Calendar.cmd.setEventColor(a)));
+    dc.registerCommand('stop',     run((...a) => Calendar.cmd.stopEvent(a)));
 
-    dc.registerCommand('del', run((name) => Calendar.cmd.deleteTemplate(name)));
-    dc.registerCommand('rm',  run((name) => Calendar.cmd.deleteEvent(name)));
+    dc.registerCommand('del', run((...a) => Calendar.cmd.deleteTemplate(a)));
+    dc.registerCommand('rm',  run((...a) => Calendar.cmd.deleteEvent(a)));
 
-    dc.registerCommand('rename', run((from, to) => Calendar.cmd.renameEvent(from, to)));
-    dc.registerCommand('mv',     run((from, to) => Calendar.cmd.renameEvent(from, to)));
+    dc.registerCommand('mv',     run((...a) => Calendar.cmd.renameEvent(a)));
 
     dc.registerCommand('print', printDispatch);
     dc.registerCommand('list',  printDispatch);
     dc.registerCommand('ls',    printDispatch);
 
-    dc.registerCommand('printall', run((kind) => {
-        if (kind === 't')      Calendar.cmd.printAllTemplates();
-        else if (kind === 'e') Calendar.cmd.printAllEvents();
-        else throw new Calendar.ParseError(`unknown printall target: ${kind}`);
-    }));
-
-    dc.registerCommand('view', run((range) => Calendar.cmd.setView(range)));
-    dc.registerCommand('time', run((range) => Calendar.cmd.setView(range)));
+    dc.registerCommand('view', run((range) => Calendar.cmd.setView(range || '7-19')));
+    dc.registerCommand('time', run((range) => Calendar.cmd.setView(range || '7-19')));
 
     dc.registerCommand('days', run((str) => Calendar.cmd.setDays(str)));
     dc.registerCommand('week', run((str) => Calendar.cmd.setDays(str))); // <--- NEW ALIAS
@@ -220,57 +223,106 @@ document.addEventListener('DOMContentLoaded', () => {
         add: [
             'add w<days>   <range> <location> <name> [color]',
             'add d<DDMMYY> <range> <location> <name> [color]',
+            'add y<DDMM>   <range> <location> <name> [color]',
+            'add m<day>    <range> <location> <name> [color]',
             '',
             '  time: hour [1-12 | a|b|c] [.MM] [a|p]?',
             '  without a/p, 7..c are AM, 1..6 are PM.',
+            '  yDDMM repeats yearly; Feb 29 occurs on Feb 28 in non-leap years.',
+            '  m<day> repeats monthly; days beyond a month fall on its last day.',
             '',
             '  examples:',
             '    add w2,5 2.5p-4p fax MRS',
             '    add d281126 3p-7.5p fax EXAM 555',
+            '    add m27 3p-4p fax PAYDAY',
         ].join('\n'),
 
         addt: [
-            'addt w<days>   <start> <template> <name>',
-            'addt d<DDMMYY> <start> <template> <name>',
+            'addt w<days>   <start|range> <template> [name]',
+            'addt d<DDMMYY> <start|range> <template> [name]',
+            'addt y<DDMM>   <start|range> <template> [name]',
+            'addt m<day>    <start|range> <template> [name]',
             '',
-            '  like add, but duration, color, and location come from the template.',
-            '  compact variant: t <days|date> <start> <template> <name>',
+            '  like add, but color and location come from the template.',
+            '  a start uses the template duration; a range overrides it.',
+            '  name defaults to <template>#1, incrementing per template.',
+            '  compact variant: t <days|date|DD-|DDMM-> <start|range> <template> [name]',
+            '  example: addt m27 3p temp2',
         ].join('\n'),
 
         a: [
-            'a <days|date> <range> <location> <name> [color]',
+            'a <days|date|DD-|DDMM-> <range> <location> <name> [color]',
             '',
             '  compact add. no template.',
-            '  <days|date> can be sorted weekday digits (e.g. 135)',
-            '              or DDMM / DDMMYY date (e.g. 1711).',
+            '  <days|date|DD-|DDMM-> is one of',
+            '    weekday digits       (e.g. 135)',
+            '    DDMM / DDMMYY date   (e.g. 1711 / 171126)',
+            '    DD- monthly date     (e.g. 27-)',
+            '    DDMM- yearly date    (e.g. 2711-)',
+            '',
+            '  monthly days beyond a month fall on its last day.',
+            '  Feb 29 yearly events occur on Feb 28 in non-leap years.',
             '  if no color is provided, a random one is generated.',
             '',
             '  example: a 1711 b-c fax tens 256',
+            '           a 27- b-c fax payday',
+            '           a 2711- b-c fax bday',
         ].join('\n'),
 
         t: [
-            't <days|date> <start> <template> <name>',
+            't <days|date|DD-|DDMM-> <start|range> <template> [name]',
             '',
             '  compact templated add.',
-            '  <days|date> can be sorted weekday digits (e.g. 45)',
-            '              or DDMM / DDMMYY date (e.g. 2811).',
+            '  <days|date|DD-|DDMM-> is one of',
+            '    weekday digits       (e.g. 135)',
+            '    DDMM / DDMMYY date   (e.g. 1711 / 171126)',
+            '    DD- monthly date     (e.g. 27-)',
+            '    DDMM- yearly date    (e.g. 2711-)',
             '',
-            '  example: t 1410 b.35 temp2 ev7',
+            '  a start uses the template duration; a range overrides it.',
+            '  name defaults to <template>#1, incrementing per template.',
+            '  monthly days beyond a month fall on its last day.',
+            '  Feb 29 yearly events occur on Feb 28 in non-leap years.',
+            '',
+            '  example: t 1410 b.35 temp2',
+            '           t 27- b.35 temp2',
+            '           t 2711- b.35-c.35 temp2 bday',
         ].join('\n'),
 
         length: [
-            'length <event> <date> <duration>',
+            'length/len/retime <date> <event> <duration|range>',
             '',
-            '  override a templated event length on one date.',
-            '  duration uses time notation, e.g. 0.25 or f.2.',
-            '  example: length ev7 1410 0.25',
+            '  override a templated event duration or time range on one date.',
+            '  duration uses time notation (e.g. 0.4); range retimes it (e.g. 3-3.4).',
+            '  examples: length 1410 ev7 0.4',
+            '            length 1410 ev7 3-3.4',
+        ].join('\n'),
+
+        color: [
+            'color <event> [rgb]',
+            '',
+            '  set the color of a non-templated event.',
+            '  rgb is a 3-digit hex color without #; omit it for a random color.',
+            '  example: color MRS 7af',
+        ].join('\n'),
+
+        stop: [
+            'stop <event> [DDMMYY]',
+            '',
+            '  stop a weekly, monthly, or yearly event on and after a date.',
+            '  the cutoff date is inclusive and must include the year.',
+            '  omit the date to remove the stop date.',
+            '  provide a date again to change an existing stop date.',
+            '',
+            '  examples: stop ev1 230727',
+            '            stop ev1',
         ].join('\n'),
 
         item: [
-            'item <template> + item1 item2 - item3',
+            'item <template> item1 item2 -item3 -item4',
             '',
-            '  add/remove required items on a template.',
-            '  + adds; - removes. conflicts prompt for y/n.',
+            '  bare item names are added; -item names are removed.',
+            '  conflicts prompt for y/n.',
         ].join('\n'),
 
         del: [
@@ -285,34 +337,27 @@ document.addEventListener('DOMContentLoaded', () => {
             '  delete an event.',
         ].join('\n'),
 
-        rename: [
-            'rename <old> <new>',
-            'mv     <old> <new>',
+        mv: [
+            'mv <old> <new>',
             '',
-            '  rename an event.',
+            '  change an event name.',
         ].join('\n'),
 
         print: [
-            'print ev <name>',
-            'print template <name>',
-            'print distances',
-            'list | ls    (aliases)',
-            'printall t | printall e',
+            'print e/ev/event [name]',
+            'print t/temp/template [name]',
+            'print d/dist/distance/distances',
             '',
-            '  display calendar data.',
-        ].join('\n'),
-
-        printall: [
-            'printall t',
-            'printall e',
-            '',
-            '  tabular dump of all templates / all events.',
+            '  display events, templates, or distances.',
+            '  list and ls are aliases.',
+            '  without a name, all events or templates are listed.',
         ].join('\n'),
 
         view: [
-            'view <start>-<end>',
+            'view [<start>-<end>]',
             '',
             '  set visible hour range. single-hour granularity, 0-24.',
+            '  default: view 7-19',
             '  example: view 06-20',
         ].join('\n'),
 
@@ -348,6 +393,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         help: [
             'help [command]',
+            'h [command]     (alias)',
             '',
             '  list commands, or show help for a specific one.',
         ].join('\n'),
@@ -381,12 +427,14 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         let topic = args[0].toLowerCase();
-        if (topic === 'mv') topic = 'rename';
+        if (topic === 'h') topic = 'help';
         if (topic === 'list' || topic === 'ls') topic = 'print';
+        if (topic === 'len' || topic === 'retime') topic = 'length';
         const text = HELP[topic];
         if (!text) { dc.print(`no help for '${topic}'`, 'error'); return; }
         dc.print(text);
     });
+    dc.registerCommand('h', (...args) => dc.commands.help(...args));
     
 
     // --- Console hint ---

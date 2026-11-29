@@ -89,6 +89,24 @@ const Calendar = (() => {
         return `${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
     }
 
+    function parseYearlyDate(s) {
+        const m = /^y(\d{2})(\d{2})$/i.exec(s);
+        if (!m) throw new ParseError(`invalid yearly date: '${s}'`);
+        const day = parseInt(m[1], 10), month = parseInt(m[2], 10);
+        const d = new Date(2000, month - 1, day);
+        if (d.getFullYear() !== 2000 || d.getMonth() !== month - 1 || d.getDate() !== day)
+            throw new ParseError(`invalid yearly date: '${s}'`);
+        return `2000-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+    }
+
+    function parseMonthlyDay(s) {
+        const m = /^m(\d{1,2})$/i.exec(s);
+        if (!m) throw new ParseError(`invalid monthly selector: '${s}'`);
+        const day = Number(m[1]);
+        if (day < 1 || day > 31) throw new ParseError(`invalid monthly day: '${s}'`);
+        return day;
+    }
+
     function parseTime(s) {
         const m = RE_TIME.exec(s);
         if (!m) throw new ParseError(`invalid time: '${s}'`);
@@ -190,6 +208,12 @@ const Calendar = (() => {
     }
 
     function parseDaysOrDate(s) {
+        const yearlyDate = /^(\d{4})-$/.exec(s);
+        if (yearlyDate)
+            return { type: 'yearly', value: parseYearlyDate(`y${yearlyDate[1]}`) };
+        const monthlyDay = /^(\d{1,2})-$/.exec(s);
+        if (monthlyDay)
+            return { type: 'monthly', value: parseMonthlyDay(`m${monthlyDay[1]}`) };
         if (!RE_COMPACT.test(s)) throw new ParseError(`invalid day/date selector: '${s}'`);
         const allWeekday = /^[1-7]+$/.test(s);
         let sorted = true;
@@ -251,12 +275,43 @@ const Calendar = (() => {
     function fmtTime(min) {
         return `${String(Math.floor(min/60)).padStart(2,'0')}:${String(min%60).padStart(2,'0')}`;
     }
-    function fmtDateHuman(d) {
+    function fmtDateHuman(d, shortYear = false) {
         const months = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
-        return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+        const year = shortYear ? String(d.getFullYear()).slice(-2) : d.getFullYear();
+        return `${d.getDate()} ${months[d.getMonth()]} ${year}`;
     }
     function fmtDateISO(d) {
         return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    }
+
+    function eventOccursOnDate(ev, dateISO) {
+        const current = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateISO);
+        if (!current) return false;
+        if (ev.stopDate && dateISO >= ev.stopDate) return false;
+        const year = Number(current[1]);
+        const month = Number(current[2]);
+        const day = Number(current[3]);
+
+        if (ev.monthly) {
+            if (!Number.isInteger(ev.monthDay) || ev.monthDay < 1 || ev.monthDay > 31) return false;
+            const lastDay = new Date(year, month, 0).getDate();
+            return day === Math.min(ev.monthDay, lastDay);
+        }
+        if (ev.days) {
+            const weekday = new Date(year, month - 1, day).getDay() || 7;
+            return ev.days.includes(weekday);
+        }
+        if (!ev.yearly) return ev.date === dateISO;
+
+        const annual = /^\d{4}-(\d{2})-(\d{2})$/.exec(ev.date || '');
+        if (!annual) return false;
+        const annualMonth = Number(annual[1]);
+        const annualDay = Number(annual[2]);
+        if (month !== annualMonth) return false;
+        if (annualMonth === 2 && annualDay === 29 &&
+            !(year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)))
+            return day === 28;
+        return day === annualDay;
     }
 
     function distanceKey(a, b) { return [a, b].sort().join('|'); }
@@ -379,7 +434,7 @@ const Calendar = (() => {
         VERSION, ParseError, DEFAULT_STATE, normalizeState,
 
         parseTime, parseRange, parseDuration, parseDistance,
-        parseDays, parseDaysOrDate, parseDate,
+        parseDays, parseDaysOrDate, parseDate, parseYearlyDate, parseMonthlyDay,
         parseColor, parseLocation, parseName, parseItem, parseViewRange,
         parseVisibleDays,
 
@@ -395,7 +450,7 @@ const Calendar = (() => {
         setWeekStart,
         getMondayOf,
 
-        distanceKey, getDistance, findEvent, effectiveColor,
+        distanceKey, getDistance, findEvent, effectiveColor, eventOccursOnDate,
 
         rerender, randomColor
     };

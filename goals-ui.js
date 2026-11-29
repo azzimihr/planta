@@ -4,89 +4,18 @@ const GoalsUI = (() => {
     let board;
     let archiveOverlay;
     let archiveList;
-    let goalsView;
-    let ambienceTimer = null;
-    const mobileViewport = window.matchMedia('(max-width: 680px)');
-    const ambienceFrames = new Map();
-
-    function stopGlowFlicker(glow) {
-        const frame = ambienceFrames.get(glow);
-        if (frame !== undefined) window.cancelAnimationFrame(frame);
-        ambienceFrames.delete(glow);
-    }
-
-    function flickerGlow(glow) {
-        if (mobileViewport.matches) return;
-        const update = () => {
-            if (!glow.isConnected) {
-                ambienceFrames.delete(glow);
-                return;
-            }
-            if (mobileViewport.matches) {
-                glow.style.setProperty('--goal-ambience-flicker', '1');
-                ambienceFrames.delete(glow);
-                return;
-            }
-            glow.style.setProperty('--goal-ambience-flicker', `${1-Math.random() ** 3 * 0.5}`);
-            ambienceFrames.set(glow, window.requestAnimationFrame(update));
-        };
-        update();
-    }
-
-    function scheduleAmbienceGlow() {
-        if (mobileViewport.matches || !document.body.classList.contains('view-goals')) return;
-        ambienceTimer = window.setTimeout(() => {
-            ambienceTimer = null;
-            if (mobileViewport.matches || !document.body.classList.contains('view-goals')) return;
-
-            const glow = document.createElement('div');
-            glow.className = 'goal-ambience-glow';
-            const size = 90 + Math.random() * 230;
-            const inset = size / 2 + 28;
-            const xRange = Math.max(0, window.innerWidth - inset * 2);
-            const yRange = Math.max(0, window.innerHeight - inset * 2);
-            glow.style.width = `${size}px`;
-            glow.style.height = `${size}px`;
-            glow.style.animationDuration = `${0.5 + Math.random() * 0.5}s`;
-            glow.style.left = `${inset + Math.random() * xRange}px`;
-            glow.style.top = `${inset + Math.random() * yRange}px`;
-            glow.addEventListener('animationend', () => {
-                stopGlowFlicker(glow);
-                glow.remove();
-            }, { once: true });
-            goalsView.append(glow);
-            flickerGlow(glow);
-            scheduleAmbienceGlow();
-        }, 333 + Math.random() * 400);
-    }
-
-    function startAmbience() {
-        if (mobileViewport.matches || ambienceTimer !== null) return;
-        scheduleAmbienceGlow();
-    }
-
-    function stopAmbience() {
-        if (ambienceTimer !== null) {
-            window.clearTimeout(ambienceTimer);
-            ambienceTimer = null;
-        }
-        goalsView.querySelectorAll('.goal-ambience-glow').forEach(glow => {
-            stopGlowFlicker(glow);
-            glow.remove();
-        });
-    }
 
     function createLane(list) {
         const lane = document.createElement('section');
         lane.className = 'goal-lane';
         lane.dataset.list = list.id;
 
-        const dropZone = document.createElement('div');
-        dropZone.className = 'goal-drop-zone';
+        const cardArea = document.createElement('div');
+        cardArea.className = 'goal-card-area';
         const cards = document.createElement('div');
         cards.className = 'goal-cards';
-        dropZone.append(cards);
-        lane.append(dropZone);
+        cardArea.append(cards);
+        lane.append(cardArea);
 
         const addButton = document.createElement('button');
         addButton.type = 'button';
@@ -123,16 +52,42 @@ const GoalsUI = (() => {
         return panel;
     }
 
-    function createCard(card, listId) {
+    function createLedger() {
+        const panel = document.createElement('section');
+        panel.className = 'goal-ledger';
+
+
+        const scroll = document.createElement('div');
+        scroll.className = 'goal-ledger-scroll';
+        const cardArea = document.createElement('div');
+        cardArea.className = 'goal-card-area goal-ledger-card-area';
+        const cards = document.createElement('div');
+        cards.className = 'goal-cards goal-ledger-cards';
+        cardArea.append(cards);
+        scroll.append(cardArea);
+        panel.append(scroll);
+        return panel;
+    }
+
+    function createCard(card, listId, ledgerCard = false) {
         const element = document.createElement('article');
-        element.className = 'goal-card';
-        element.draggable = true;
+        element.className = ledgerCard ? 'goal-card goal-ledger-card' : 'goal-card';
         element.dataset.cardId = card.id;
         element.dataset.list = listId;
 
-        const text = document.createElement('p');
+        const toggleButton = document.createElement('button');
+        toggleButton.type = 'button';
+        toggleButton.className = 'goal-card-toggle';
+        toggleButton.setAttribute(
+            'aria-label',
+            `${card.text}. Move to ${ledgerCard ? 'Plan-to' : 'In Progress'}`
+        );
+        toggleButton.title = `Move to ${ledgerCard ? 'Plan-to' : 'In Progress'}`;
+
+        const text = document.createElement('span');
         text.className = 'goal-card-text';
         text.textContent = card.text;
+        toggleButton.append(text);
 
         const archiveButton = document.createElement('button');
         archiveButton.type = 'button';
@@ -144,30 +99,52 @@ const GoalsUI = (() => {
                 '<path d="M3 4h18v4H3zM5 8v12h14V8M12 10v7m-3-3 3 3 3-3"/>' +
             '</svg>';
 
-        element.append(text, archiveButton);
+        element.append(toggleButton, archiveButton);
         return element;
     }
 
     function renderBoard() {
         if (!board) return;
         const state = Goals.getState();
+        const inProgressIds = new Set(state.ledger.inProgress);
+        const cardsById = new Map();
+        for (const { id: listId } of Goals.LISTS) {
+            for (const card of state.lists[listId].cards)
+                cardsById.set(card.id, { card, listId });
+        }
+        const ledgerCardsByList = new Map(
+            Goals.LEDGER_LIST_ORDER.map(listId => [listId, []])
+        );
+        for (const cardId of state.ledger.inProgress) {
+            const location = cardsById.get(cardId);
+            if (location) ledgerCardsByList.get(location.listId).push(location);
+        }
+        const ledgerCards = Goals.LEDGER_LIST_ORDER.flatMap(listId =>
+            ledgerCardsByList.get(listId)
+        );
+
         for (const lane of board.querySelectorAll('.goal-lane')) {
             const cardsContainer = lane.querySelector('.goal-cards');
-            const cards = state.lists[lane.dataset.list].cards;
-            cardsContainer.replaceChildren(
-                ...cards.map(card => createCard(card, lane.dataset.list))
-            );
+            const cards = state.lists[lane.dataset.list].cards
+                .filter(card => !inProgressIds.has(card.id));
+            const children = cards.map(card => createCard(card, lane.dataset.list));
+            cardsContainer.replaceChildren(...children);
 
-            const dropZone = lane.querySelector('.goal-drop-zone');
+            const cardArea = lane.querySelector('.goal-card-area');
             const addButton = lane.querySelector('.goal-add-card');
             const form = lane.querySelector('.goal-add-form');
             if (cards.length === 0) {
-                lane.insertBefore(addButton, dropZone);
-                lane.insertBefore(form, dropZone);
+                lane.insertBefore(addButton, cardArea);
+                lane.insertBefore(form, cardArea);
             } else {
-                lane.insertBefore(dropZone, addButton);
+                lane.insertBefore(cardArea, addButton);
             }
         }
+
+        const ledger = board.querySelector('.goal-ledger-cards');
+        ledger.replaceChildren(...ledgerCards.map(({ card, listId }) =>
+            createCard(card, listId, true)
+        ));
     }
 
     function renderArchive() {
@@ -212,14 +189,21 @@ const GoalsUI = (() => {
             returnButton.title = 'Return to list';
             returnButton.textContent = 'Return';
 
-            entry.append(metadata, text, returnButton);
+            const deleteButton = document.createElement('button');
+            deleteButton.type = 'button';
+            deleteButton.className = 'goal-archive-delete';
+            deleteButton.dataset.cardId = item.id;
+            deleteButton.dataset.list = item.list;
+            deleteButton.title = 'Delete permanently';
+            deleteButton.textContent = 'Delete';
+
+            const actions = document.createElement('div');
+            actions.className = 'goal-archive-actions';
+            actions.append(returnButton, deleteButton);
+
+            entry.append(metadata, text, actions);
             archiveList.append(entry);
         }
-    }
-
-    function clearDropTargets() {
-        board.querySelectorAll('.goal-drop-zone.is-drop-target')
-            .forEach(dropZone => dropZone.classList.remove('is-drop-target'));
     }
 
     function handleClick(event) {
@@ -230,6 +214,15 @@ const GoalsUI = (() => {
                 renderBoard();
                 renderArchive();
             }
+            return;
+        }
+
+        const toggleButton = event.target.closest('.goal-card-toggle');
+        if (toggleButton) {
+            const card = toggleButton.closest('.goal-card');
+            const inProgress = !card.classList.contains('goal-ledger-card');
+            if (Goals.setCardProgress(card.dataset.cardId, inProgress))
+                renderBoard();
             return;
         }
 
@@ -281,61 +274,21 @@ const GoalsUI = (() => {
 
     function handleArchiveClick(event) {
         const returnButton = event.target.closest('.goal-archive-return');
-        if (!returnButton) return;
-        if (Goals.restoreCard(returnButton.dataset.cardId, returnButton.dataset.list)) {
+        if (returnButton && Goals.restoreCard(
+            returnButton.dataset.cardId,
+            returnButton.dataset.list
+        )) {
             renderBoard();
             renderArchive();
-        }
-    }
-
-    function handleDragStart(event) {
-        const card = event.target.closest('.goal-card');
-        if (!card || event.target.closest('button')) {
-            event.preventDefault();
             return;
         }
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', JSON.stringify({
-            id: card.dataset.cardId,
-            list: card.dataset.list,
-        }));
-        card.classList.add('is-dragging');
-    }
 
-    function handleDragEnd(event) {
-        event.target.closest('.goal-card')?.classList.remove('is-dragging');
-        clearDropTargets();
-    }
-
-    function handleDragOver(event) {
-        const dropZone = event.target.closest('.goal-drop-zone');
-        if (!dropZone) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
-        dropZone.classList.add('is-drop-target');
-    }
-
-    function handleDragLeave(event) {
-        const dropZone = event.target.closest('.goal-drop-zone');
-        if (dropZone && !dropZone.contains(event.relatedTarget))
-            dropZone.classList.remove('is-drop-target');
-    }
-
-    function handleDrop(event) {
-        const dropZone = event.target.closest('.goal-drop-zone');
-        if (!dropZone) return;
-        const lane = dropZone.closest('.goal-lane');
-        event.preventDefault();
-        clearDropTargets();
-        try {
-            const source = JSON.parse(event.dataTransfer.getData('text/plain'));
-            if (Goals.moveCard(
-                source.id,
-                source.list,
-                lane.dataset.list
-            )) renderBoard();
-        } catch (error) {
-            console.warn('[goals] could not move dropped card', error);
+        const deleteButton = event.target.closest('.goal-archive-delete');
+        if (deleteButton && Goals.deleteArchivedCard(
+            deleteButton.dataset.cardId,
+            deleteButton.dataset.list
+        )) {
+            renderArchive();
         }
     }
 
@@ -347,31 +300,20 @@ const GoalsUI = (() => {
 
     function goHome() {
         setArchiveOpen(false);
-        stopAmbience();
         document.body.classList.remove('view-goals', 'view-calendar');
         document.body.classList.add('view-home');
     }
 
     function init() {
         board = document.getElementById('goals-board');
-        goalsView = document.getElementById('view-goals');
         archiveOverlay = document.getElementById('goals-archive');
         archiveList = document.getElementById('goals-archive-list');
-        board.replaceChildren(...Goals.LISTS.map(createList));
+        board.replaceChildren(...Goals.LISTS.map(createList), createLedger());
         board.addEventListener('click', handleClick);
         board.addEventListener('keydown', handleAddKeydown);
         board.addEventListener('submit', handleSubmit);
-        board.addEventListener('dragstart', handleDragStart);
-        board.addEventListener('dragend', handleDragEnd);
-        board.addEventListener('dragover', handleDragOver);
-        board.addEventListener('dragleave', handleDragLeave);
-        board.addEventListener('drop', handleDrop);
 
         document.getElementById('goals-back').addEventListener('click', goHome);
-        mobileViewport.addEventListener('change', () => {
-            if (mobileViewport.matches) stopAmbience();
-            else if (document.body.classList.contains('view-goals')) startAmbience();
-        });
         document.getElementById('goals-archive-open').addEventListener('click', () => setArchiveOpen(true));
         document.getElementById('goals-archive-close').addEventListener('click', () => setArchiveOpen(false));
         archiveList.addEventListener('click', handleArchiveClick);
@@ -393,7 +335,6 @@ const GoalsUI = (() => {
     function show() {
         document.body.classList.remove('view-home', 'view-calendar');
         document.body.classList.add('view-goals');
-        startAmbience();
         renderBoard();
     }
 

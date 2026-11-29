@@ -15,6 +15,7 @@
     --cal-event-overlap-alpha:  0.68;
     --cal-hour-height:          40px;   /* minimum; JS grows this if needed */
     --cal-gutter:               44px;
+    --cal-day-column-min:       140px;
     --cal-head-h:               44px;
     --cal-corner-cut:           56px;
     --cal-dot-size:             0px;
@@ -322,11 +323,17 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     transition: opacity 0.28s ease, transform 0.28s cubic-bezier(0.3,0.9,0.4,1);
 }
 
+.cal-day-head,
+.cal-grid {
+    width: max-content;
+    min-width: 100%;
+}
+
 /* --- Scroller + grid --- */
 .cal-scroll {
     flex: 1;
     overflow-y: auto;
-    overflow-x: hidden;
+    overflow-x: auto;
     scrollbar-gutter: stable;
     scrollbar-width: thin;
     scrollbar-color: var(--cal-accent-soft) transparent;
@@ -459,6 +466,29 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     gap: 2px;
 }
 
+.cal-event.is-short .cal-event-body {
+    min-height: 22px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+    overflow: visible;
+}
+
+.cal-event.is-short .cal-event-header {
+    align-items: flex-start;
+    flex-wrap: nowrap;
+    white-space: normal;
+    overflow: visible;
+}
+
+.cal-event.is-short .cal-event-name {
+    flex: 1 1 0;
+    min-width: 0;
+    margin-right: 0;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+}
+
 .cal-alarm {
     position: absolute;
     top: 4px;
@@ -588,12 +618,12 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     border-radius: 50%;
     background: var(--cal-accent);
     box-shadow: 0 0 10px var(--cal-accent);
-    animation: nowBlink 1s steps(1) infinite; /* Blink the dot too */
+    animation: nowBlink 2s steps(1) infinite; /* Blink the dot too */
 }
 
 .cal-col.is-today .cal-nowline {
     display: block;
-    animation: nowBlink 1s steps(1) infinite; /* steps(1) = pure binary */
+    animation: nowBlink 2s steps(1) infinite; /* steps(1) = pure binary */
 }
 
 @keyframes nowBlink {
@@ -616,9 +646,79 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;600&display=swap');
 
 @media (max-width: 680px) {
+    .calendar-view {
+        display: block;
+        padding: 0;
+        overflow-x: hidden;
+        overflow-y: auto;
+    }
+    body.view-calendar .bg-shapes {
+        display: none;
+    }
     .cal-panel {
+        flex-direction: column;
+        height: auto;
+        min-height: 100%;
+        border: 0;
+        overflow: visible;
         backdrop-filter: blur(4px);
         -webkit-backdrop-filter: blur(4px);
+    }
+    .cal-side {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+        width: 100%;
+        flex: 0 0 auto;
+        gap: 0.45rem;
+        padding: 0.6rem;
+        border-right: 0;
+        border-bottom: 1px solid var(--cal-panel-border);
+    }
+    .cal-side-btn {
+        min-width: 0;
+    }
+    .cal-side-spacer {
+        display: none;
+    }
+    .cal-side-legend {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+        gap: 0.25rem 0.75rem;
+        height: auto;
+        max-height: none;
+        overflow: visible;
+        padding-top: 0.5rem;
+    }
+    .cal-side-legend strong {
+        grid-column: 1 / -1;
+    }
+    .cal-side-legend .cal-legend-item {
+        margin-bottom: 0;
+    }
+    .cal-main {
+        flex: 0 0 auto;
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+    }
+    .cal-header {
+        gap: 0.4rem;
+        padding: 0.5rem;
+    }
+    .cal-range {
+        font-size: 1.2rem;
+        letter-spacing: 2px;
+    }
+    .cal-scroll {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-x: auto;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    :root {
+        --cal-hour-height: 24px;
     }
     .cal-day-head {
         backdrop-filter: blur(4px);

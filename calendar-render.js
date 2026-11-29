@@ -3,7 +3,7 @@
 Calendar.render = (() => {
     const {
         fmtTime, fmtDateHuman, fmtDateISO,
-        getState, getWeekStart, effectiveColor, getDistance, save,
+        getState, getWeekStart, effectiveColor, getDistance, save, eventOccursOnDate,
     } = Calendar;
     let renderedDate = null;
 
@@ -21,7 +21,8 @@ Calendar.render = (() => {
         const ws = getWeekStart();
         const end = new Date(ws);
         end.setDate(end.getDate() + 6);
-        rangeEl.textContent = `${fmtDateHuman(ws)} — ${fmtDateHuman(end)}`;
+        const mobile = window.matchMedia('(max-width: 680px)').matches;
+        rangeEl.textContent = `${fmtDateHuman(ws, mobile)} — ${fmtDateHuman(end, mobile)}`;
     }
 
     function renderLegend() {
@@ -33,20 +34,19 @@ Calendar.render = (() => {
 
         const buckets = new Map();
         const addToBucket = (ev) => {
+            if (!ev.template) return;
             const c = effectiveColor(ev);
             const key = c || 'default';
             if (!buckets.has(key)) buckets.set(key, new Set());
-            const label = ev.template || ev.name;
-            buckets.get(key).add(label);
+            buckets.get(key).add(ev.template);
         };
 
         for (let i = 0; i < 7; i++) {
             const d = new Date(ws);
             d.setDate(d.getDate() + i);
-            const dow = i + 1;
             const iso = fmtDateISO(d);
-            for (const ev of state.weekly) if (ev.days.includes(dow)) addToBucket(ev);
-            for (const ev of state.dated)  if (ev.date === iso)    addToBucket(ev);
+            for (const ev of state.weekly) if (eventOccursOnDate(ev, iso)) addToBucket(ev);
+            for (const ev of state.dated) if (eventOccursOnDate(ev, iso)) addToBucket(ev);
         }
 
         if (buckets.size === 0) { el.innerHTML = ''; return; }
@@ -79,10 +79,9 @@ Calendar.render = (() => {
         for (let i = 0; i < 7; i++) {
             const d = new Date(ws);
             d.setDate(d.getDate() + i);
-            const dow = i + 1;
             const iso = fmtDateISO(d);
-            n += state.weekly.filter(e => e.days.includes(dow)).length;
-            n += state.dated.filter(e => e.date === iso).length;
+            n += state.weekly.filter(e => eventOccursOnDate(e, iso)).length;
+            n += state.dated.filter(e => eventOccursOnDate(e, iso)).length;
         }
         return n;
     }
@@ -112,7 +111,7 @@ Calendar.render = (() => {
         grid.style.setProperty('--cal-hour-height', hourPx + 'px');
 
         // --- Dynamic Column Grid ---
-        const gridCols = `var(--cal-gutter) repeat(${visibleDays.length}, 1fr)`;
+        const gridCols = `var(--cal-gutter) repeat(${visibleDays.length}, minmax(var(--cal-day-column-min), 1fr))`;
         grid.style.gridTemplateColumns = gridCols;
         dayHead.style.gridTemplateColumns = gridCols;
 
@@ -147,7 +146,7 @@ Calendar.render = (() => {
             const dateISO = fmtDateISO(date);
             const isToday = dateISO === todayISO;
             
-            const events = collectEvents(dateISO, dow);
+            const events = collectEvents(dateISO);
             computeTravel(events);
             markOverlaps(events);
 
@@ -166,7 +165,10 @@ Calendar.render = (() => {
 
                 const travelPx = ev.travel * (hourPx / 60);
                 const color = effectiveColor(ev) || 'var(--cal-accent)';
-                const cls = ev.isOverlapping ? 'cal-event is-overlapping' : 'cal-event';
+                const eventClasses = ['cal-event'];
+                if (ev.isOverlapping) eventClasses.push('is-overlapping');
+                if (height < 36) eventClasses.push('is-short');
+                const cls = eventClasses.join(' ');
 
                 // Fetch items from the template for the tooltip
                 let itemsHtml = '';
@@ -231,7 +233,7 @@ Calendar.render = (() => {
         };
     }
 
-    function collectEvents(dateISO, dow) {
+    function collectEvents(dateISO) {
         const state = getState();
         const out = [];
         const overriddenIds = state.overrides?.[dateISO] || [];
@@ -242,25 +244,36 @@ Calendar.render = (() => {
             if (template) {
                 resolved.location = template.location;
                 resolved.color = template.color;
-                resolved.end = ev.start + template.duration;
+                resolved.end = ev.start + (ev.duration ?? template.duration);
             }
-            if (lengthOverrides[ev.id] !== undefined) {
-                resolved.end = ev.start + lengthOverrides[ev.id];
+            const lengthOverride = lengthOverrides[ev.id];
+            if (typeof lengthOverride === 'number') {
+                resolved.end = ev.start + lengthOverride;
+            } else if (lengthOverride &&
+                Number.isFinite(lengthOverride.start) &&
+                Number.isFinite(lengthOverride.end)) {
+                resolved.start = lengthOverride.start;
+                resolved.end = lengthOverride.end;
             }
             return resolved;
         };
         
         for (const ev of state.weekly) {
-            if (ev.days.includes(dow) && !overriddenIds.includes(ev.id)) {
+            if (eventOccursOnDate(ev, dateISO) && !overriddenIds.includes(ev.id)) {
                 out.push(resolve(ev, 'weekly'));
             }
         }
         for (const ev of state.dated) {
-            if (ev.date === dateISO) out.push(resolve(ev, 'dated'));
+            if (eventOccursOnDate(ev, dateISO) &&
+                (!(ev.yearly || ev.monthly) || !overriddenIds.includes(ev.id))) {
+                out.push(resolve(ev, ev.monthly ? 'monthly' : ev.yearly ? 'yearly' : 'dated'));
+            }
         }
         out.sort((a, b) => {
             if (a.start !== b.start) return a.start - b.start;
-            if (a.kind !== b.kind) return a.kind === 'weekly' ? -1 : 1;
+            const aRecurring = a.kind === 'weekly' || a.kind === 'monthly' || a.kind === 'yearly';
+            const bRecurring = b.kind === 'weekly' || b.kind === 'monthly' || b.kind === 'yearly';
+            if (aRecurring !== bRecurring) return aRecurring ? -1 : 1;
             return (b.end - b.start) - (a.end - a.start);
         });
         return out;

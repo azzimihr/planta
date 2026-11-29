@@ -2,7 +2,7 @@
 
 const Goals = (() => {
     const STORAGE_KEY = 'dashboard.goals';
-    const VERSION = 2;
+    const VERSION = 5;
     const LISTS = [
         { id: 'material', title: 'Material' },
         { id: 'informational', title: 'Informational' },
@@ -10,6 +10,7 @@ const Goals = (() => {
         { id: 'obligations', title: 'Obligations' },
     ];
     const LIST_IDS = new Set(LISTS.map(list => list.id));
+    const LEDGER_LIST_ORDER = ['obligations', 'material', 'personal', 'informational'];
     let state = defaultState();
     let idCounter = 0;
 
@@ -17,6 +18,7 @@ const Goals = (() => {
         return {
             version: VERSION,
             lists: Object.fromEntries(LISTS.map(({ id }) => [id, { cards: [] }])),
+            ledger: { inProgress: [] },
             archive: [],
         };
     }
@@ -36,25 +38,89 @@ const Goals = (() => {
         };
     }
 
+    function getCardListMap(lists = state.lists) {
+        const cardListById = new Map();
+        for (const { id } of LISTS) {
+            for (const card of lists[id].cards) cardListById.set(card.id, id);
+        }
+        return cardListById;
+    }
+
     function normalizeState(input) {
-        if (!input || typeof input !== 'object' || ![1, VERSION].includes(input.version))
+        if (!input || typeof input !== 'object' || ![1, 2, 3, 4, VERSION].includes(input.version))
             throw new Error('bad Firebase goals data');
 
         const normalized = defaultState();
+        const legacyProgressIds = new Set();
         const sourceLists = input.lists && typeof input.lists === 'object'
             ? input.lists : {};
         for (const { id } of LISTS) {
             const source = sourceLists[id] && typeof sourceLists[id] === 'object'
                 ? sourceLists[id] : {};
-            const cards = input.version === 1
-                ? [
-                    ...(Array.isArray(source.inProgress) ? source.inProgress : []),
-                    ...(Array.isArray(source.planTo) ? source.planTo : []),
-                ]
-                : source.cards;
-            normalized.lists[id].cards = Array.isArray(cards)
-                ? cards.map(normalizeCard).filter(Boolean)
+            if (input.version === 1) {
+                const inProgress = Array.isArray(source.inProgress)
+                    ? source.inProgress.map(normalizeCard).filter(Boolean) : [];
+                const planTo = Array.isArray(source.planTo)
+                    ? source.planTo.map(normalizeCard).filter(Boolean) : [];
+                normalized.lists[id].cards = [...inProgress, ...planTo];
+                for (const card of inProgress) legacyProgressIds.add(card.id);
+            } else {
+                normalized.lists[id].cards = Array.isArray(source.cards)
+                    ? source.cards.map(normalizeCard).filter(Boolean)
+                    : [];
+            }
+        }
+
+        const allCardIds = LISTS.flatMap(({ id }) =>
+            normalized.lists[id].cards.map(card => card.id)
+        );
+        const activeIds = new Set(allCardIds);
+        if (input.version === VERSION && input.ledger && typeof input.ledger === 'object') {
+            const seenIds = new Set();
+            normalized.ledger.inProgress = Array.isArray(input.ledger.inProgress)
+                ? input.ledger.inProgress.filter(id => {
+                    if (typeof id !== 'string' || !activeIds.has(id) || seenIds.has(id)) return false;
+                    seenIds.add(id);
+                    return true;
+                })
                 : [];
+        } else if (input.version === 4 && input.ledger && typeof input.ledger === 'object') {
+            const seenIds = new Set();
+            const order = Array.isArray(input.ledger.order)
+                ? input.ledger.order.filter(id => {
+                    if (typeof id !== 'string' || !activeIds.has(id) || seenIds.has(id)) return false;
+                    seenIds.add(id);
+                    return true;
+                })
+                : [];
+            const progressCount = Number.isInteger(input.ledger.separator)
+                ? Math.max(0, Math.min(order.length, input.ledger.separator))
+                : order.length;
+            normalized.ledger.inProgress = order.slice(0, progressCount);
+        } else if (input.version === 3 && input.ledger && typeof input.ledger === 'object') {
+            const seenIds = new Set();
+            const order = Array.isArray(input.ledger.order)
+                ? input.ledger.order.filter(id => {
+                    if (typeof id !== 'string' || !activeIds.has(id) || seenIds.has(id)) return false;
+                    seenIds.add(id);
+                    return true;
+                })
+                : [];
+            for (const id of allCardIds) {
+                if (!seenIds.has(id)) order.push(id);
+            }
+            const separator = Number.isInteger(input.ledger.separator)
+                ? input.ledger.separator : Math.floor(order.length / 2);
+            normalized.ledger.inProgress = order.slice(
+                0,
+                Math.max(0, Math.min(order.length, separator))
+            );
+        } else if (input.version === 1) {
+            normalized.ledger.inProgress = allCardIds.filter(id =>
+                legacyProgressIds.has(id)
+            );
+        } else {
+            normalized.ledger.inProgress = allCardIds.slice(0, Math.floor(allCardIds.length / 2));
         }
 
         if (Array.isArray(input.archive)) {
@@ -64,7 +130,10 @@ const Goals = (() => {
                 const archivedAt = typeof item.archivedAt === 'number'
                     ? item.archivedAt : Date.parse(item.archivedAt);
                 if (!card || !Number.isFinite(archivedAt)) return null;
-                return { ...card, list: item.list, archivedAt };
+                const normalizedItem = { ...card, list: item.list, archivedAt };
+                if (typeof item.wasInProgress === 'boolean')
+                    normalizedItem.wasInProgress = item.wasInProgress;
+                return normalizedItem;
             }).filter(Boolean);
         }
         return normalized;
@@ -98,19 +167,27 @@ const Goals = (() => {
         if (!LIST_IDS.has(listId))
             throw new Error('Invalid goals list');
         if (typeof text !== 'string' || !text.trim()) return false;
-        state.lists[listId].cards.push({ id: createId(), text: text.trim() });
+        const card = { id: createId(), text: text.trim() };
+        state.lists[listId].cards.push(card);
         persist();
         return true;
     }
 
-    function moveCard(cardId, fromList, toList) {
-        if (!LIST_IDS.has(fromList) || !LIST_IDS.has(toList) || fromList === toList)
+    function setCardProgress(cardId, inProgress) {
+        const listId = getCardListMap().get(cardId);
+        if (!listId) return false;
+        const index = state.ledger.inProgress.indexOf(cardId);
+        if (inProgress && index < 0) {
+            state.ledger.inProgress.push(cardId);
+        } else if (!inProgress && index >= 0) {
+            state.ledger.inProgress.splice(index, 1);
+            const cards = state.lists[listId].cards;
+            const cardIndex = cards.findIndex(card => card.id === cardId);
+            const [card] = cards.splice(cardIndex, 1);
+            cards.push(card);
+        } else {
             return false;
-        const source = state.lists[fromList].cards;
-        const index = source.findIndex(card => card.id === cardId);
-        if (index < 0) return false;
-        const [card] = source.splice(index, 1);
-        state.lists[toList].cards.push(card);
+        }
         persist();
         return true;
     }
@@ -121,7 +198,9 @@ const Goals = (() => {
         const index = cards.findIndex(card => card.id === cardId);
         if (index < 0) return false;
         const [card] = cards.splice(index, 1);
-        state.archive.push({ ...card, list: listId, archivedAt: Date.now() });
+        const wasInProgress = state.ledger.inProgress.includes(cardId);
+        state.ledger.inProgress = state.ledger.inProgress.filter(id => id !== cardId);
+        state.archive.push({ ...card, list: listId, archivedAt: Date.now(), wasInProgress });
         persist();
         return true;
     }
@@ -134,6 +213,18 @@ const Goals = (() => {
         if (index < 0) return false;
         const [card] = state.archive.splice(index, 1);
         state.lists[listId].cards.push({ id: card.id, text: card.text });
+        if (card.wasInProgress) state.ledger.inProgress.push(card.id);
+        persist();
+        return true;
+    }
+
+    function deleteArchivedCard(cardId, listId) {
+        if (!LIST_IDS.has(listId)) return false;
+        const index = state.archive.findIndex(item =>
+            item.id === cardId && item.list === listId
+        );
+        if (index < 0) return false;
+        state.archive.splice(index, 1);
         persist();
         return true;
     }
@@ -150,14 +241,16 @@ const Goals = (() => {
 
     return {
         LISTS,
+        LEDGER_LIST_ORDER,
         init: load,
         getState: () => JSON.parse(JSON.stringify(state)),
         normalizeState,
         replaceState,
         addCard,
-        moveCard,
+        setCardProgress,
         archiveCard,
         restoreCard,
+        deleteArchivedCard,
         isEmpty,
     };
 })();

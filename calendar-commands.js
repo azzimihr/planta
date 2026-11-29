@@ -2,14 +2,17 @@
 
 Calendar.cmd = (() => {
     const {
-        ParseError, parseLocation, parseDistance, parseName, parseDate,
-        parseDays, parseDaysOrDate, parseColor, parseItem, parseRange, parseViewRange,
+        ParseError, parseLocation, parseDistance, parseName, parseDate, parseYearlyDate,
+        parseDays, parseDaysOrDate, parseMonthlyDay, parseColor, parseItem, parseRange, parseViewRange,
         parseTime, parseDuration,
         fmtTime, getState, save, rerender, findEvent,
-        distanceKey, effectiveColor, nextEventId,
+        distanceKey, effectiveColor, nextEventId, eventOccursOnDate,
     } = Calendar;
 
-    function addDistance(pair, distStr) {
+    function addDistance(args) {
+        if (args.length !== 2)
+            throw new ParseError(`usage: distance <locA>-<locB> <h.m>`);
+        const [pair, distStr] = args;
         const state = getState();
         const parts = pair.split('-');
         if (parts.length !== 2) throw new ParseError(`invalid pair: '${pair}'`);
@@ -37,11 +40,11 @@ Calendar.cmd = (() => {
         save();
     }
 
-        function addEvent(args) {
+    function addEvent(args) {
         const state = getState();
         if (args.length < 4 || args.length > 5)
-                throw new ParseError(`usage: add <w|d selector> <range> <location> <name> [color]`);
-            const [selector, rangeStr, locStr, nameStr, colorStr] = args;
+                throw new ParseError(`usage: add <w|d|y|m selector> <range> <location> <name> [color]`);
+        const [selector, rangeStr, locStr, nameStr, colorStr] = args;
         const name = parseName(nameStr);
         const location = parseLocation(locStr);
         const color = colorStr ? parseColor(colorStr) : Calendar.randomColor();
@@ -55,32 +58,83 @@ Calendar.cmd = (() => {
         } else if (selector.startsWith('d')) {
             const date = parseDate(selector);
             state.dated.push({ id, name, date, start, end, location, color });
+        } else if (selector.startsWith('y')) {
+            const date = parseYearlyDate(selector);
+            state.dated.push({ id, name, date, yearly: true, start, end, location, color });
+        } else if (selector.startsWith('m')) {
+            const monthDay = parseMonthlyDay(selector);
+            state.dated.push({ id, name, monthly: true, monthDay, start, end, location, color });
         } else {
             throw new ParseError(`invalid selector: '${selector}'`);
         }
         save(); rerender();
     }
 
+    function parseTemplatedTime(timeArg, template, templateName) {
+        let start;
+        let duration;
+        let hasRange = false;
+        if (timeArg.includes('-')) {
+            const [rangeStart, rangeEnd] = parseRange(timeArg);
+            start = rangeStart;
+            duration = rangeEnd - rangeStart;
+            hasRange = true;
+        } else {
+            start = parseTime(timeArg);
+            duration = template.duration;
+        }
+        if (!Number.isFinite(duration))
+            throw new Error(`template has no duration: ${templateName}; provide a time range`);
+        if (start + duration > 24 * 60)
+            throw new ParseError(`event exceeds midnight: '${timeArg}'`);
+        return { start, duration, hasRange };
+    }
+
+    function nextTemplateEventName(state, templateName) {
+        const prefix = `${templateName}#`;
+        let nextNumber = 1;
+        for (const ev of [...state.weekly, ...state.dated]) {
+            if (ev.template !== templateName || !ev.name.startsWith(prefix)) continue;
+            const suffix = ev.name.slice(prefix.length);
+            if (!/^[1-9]\d*$/.test(suffix)) continue;
+            const number = Number(suffix);
+            if (Number.isSafeInteger(number)) nextNumber = Math.max(nextNumber, number + 1);
+        }
+
+        while (findEvent(`${prefix}${nextNumber}`)) nextNumber++;
+        const name = `${prefix}${nextNumber}`;
+        if (name.length > 20)
+            throw new ParseError(`generated event name exceeds 20 characters: '${name}'`);
+        return name;
+    }
+
     function addTemplated(args) {
         const state = getState();
-        if (args.length !== 4)
-            throw new ParseError(`usage: addt <w|d selector> <start> <template> <name>`);
-        const [selector, startStr, tmplName, nameStr] = args;
+        if (args.length < 3 || args.length > 4)
+            throw new ParseError(`usage: addt <w|d|y|m selector> <start|range> <template> [name]`);
+        const [selector, timeArg, tmplName, nameStr] = args;
         const t = state.templates[tmplName];
         if (!t) throw new Error(`template not found: ${tmplName}`);
-        if (!Number.isFinite(t.duration)) throw new Error(`template has no duration: ${tmplName}`);
-        const name = parseName(nameStr);
-        const start = parseTime(startStr);
-        if (start + t.duration > 24 * 60) throw new ParseError(`event exceeds midnight: '${startStr}'`);
+        const { start, duration, hasRange } = parseTemplatedTime(timeArg, t, tmplName);
+        const name = nameStr ? parseName(nameStr) : nextTemplateEventName(state, tmplName);
         if (findEvent(name)) throw new Error(`event name already used: ${name}`);
         const id = nextEventId();
         const base = { id, name, start, template: tmplName };
+        if (hasRange) base.duration = duration;
 
         if (selector.startsWith('w')) {
             base.days = parseDays(selector);
             state.weekly.push(base);
         } else if (selector.startsWith('d')) {
             base.date = parseDate(selector);
+            state.dated.push(base);
+        } else if (selector.startsWith('y')) {
+            base.date = parseYearlyDate(selector);
+            base.yearly = true;
+            state.dated.push(base);
+        } else if (selector.startsWith('m')) {
+            base.monthDay = parseMonthlyDay(selector);
+            base.monthly = true;
             state.dated.push(base);
         } else {
             throw new ParseError(`invalid selector: '${selector}'`);
@@ -90,25 +144,32 @@ Calendar.cmd = (() => {
 
     function addTemplatedCompact(args) {
         const state = getState();
-        if (args.length !== 4)
-            throw new ParseError(`usage: t <days|date> <start> <template> <name>`);
-        const [compact, startStr, tmplName, nameStr] = args;
+        if (args.length < 3 || args.length > 4)
+            throw new ParseError(`usage: t <days|date|DD-|DDMM-> <start|range> <template> [name]`);
+        const [compact, timeArg, tmplName, nameStr] = args;
         const t = state.templates[tmplName];
         if (!t) throw new Error(`template not found: ${tmplName}`);
-        if (!Number.isFinite(t.duration)) throw new Error(`template has no duration: ${tmplName}`);
-        const name = parseName(nameStr);
-        const start = parseTime(startStr);
-        if (start + t.duration > 24 * 60) throw new ParseError(`event exceeds midnight: '${startStr}'`);
+        const { start, duration, hasRange } = parseTemplatedTime(timeArg, t, tmplName);
+        const name = nameStr ? parseName(nameStr) : nextTemplateEventName(state, tmplName);
         if (findEvent(name)) throw new Error(`event name already used: ${name}`);
         const parsed = parseDaysOrDate(compact);
         const id = nextEventId();
         const base = { id, name, start, template: tmplName };
+        if (hasRange) base.duration = duration;
 
         if (parsed.type === 'weekly') {
             base.days = parsed.value;
             state.weekly.push(base);
         } else {
-            base.date = parsed.value;
+            if (parsed.type === 'yearly') {
+                base.date = parsed.value;
+                base.yearly = true;
+            } else if (parsed.type === 'monthly') {
+                base.monthDay = parsed.value;
+                base.monthly = true;
+            } else {
+                base.date = parsed.value;
+            }
             state.dated.push(base);
         }
         save(); rerender();
@@ -117,7 +178,7 @@ Calendar.cmd = (() => {
     function addCompact(args) {
         const state = getState();
         if (args.length < 4 || args.length > 5)
-            throw new ParseError(`usage: a <days|date> <range> <location> <name> [color]`);
+            throw new ParseError(`usage: a <days|date|DD-|DDMM-> <range> <location> <name> [color]`);
         const [compact, rangeStr, locStr, nameStr, colorStr] = args;
         const name = parseName(nameStr);
         const location = parseLocation(locStr);
@@ -132,7 +193,15 @@ Calendar.cmd = (() => {
             base.days = parsed.value;
             state.weekly.push(base);
         } else {
-            base.date = parsed.value;
+            if (parsed.type === 'yearly') {
+                base.date = parsed.value;
+                base.yearly = true;
+            } else if (parsed.type === 'monthly') {
+                base.monthDay = parsed.value;
+                base.monthly = true;
+            } else {
+                base.date = parsed.value;
+            }
             state.dated.push(base);
         }
         save(); rerender();
@@ -145,26 +214,21 @@ Calendar.cmd = (() => {
         save(); rerender();
     }
 
-    /* item <template> + a b - c
+    /* item <template> a b -c
      * Valid ops apply silently. Conflicts trigger a y/n prompt. */
     function item(args) {
         const state = getState();
-        if (args.length < 2) throw new ParseError(`usage: item <template> + item1 item2 - item3`);
+        if (args.length < 2) throw new ParseError(`usage: item <template> item1 item2 -item3`);
         const tmplName = args[0];
         const t = state.templates[tmplName];
         if (!t) throw new Error(`template not found: ${tmplName}`);
         if (!Array.isArray(t.items)) t.items = [];
 
-        const ops = [];
-        let mode = null;
-        for (let i = 1; i < args.length; i++) {
-            const a = args[i];
-            if (a === '+') { mode = 'add'; continue; }
-            if (a === '-') { mode = 'remove'; continue; }
-            if (!mode) throw new ParseError(`expected + or - before '${a}'`);
-            ops.push({ op: mode, item: parseItem(a) });
-        }
-        if (ops.length === 0) throw new ParseError(`no items specified`);
+        const ops = args.slice(1).map(arg => {
+            const remove = arg.startsWith('-');
+            const item = parseItem(remove ? arg.slice(1) : arg);
+            return { op: remove ? 'remove' : 'add', item };
+        });
 
         const working = new Set(t.items);
         const report = [];
@@ -210,7 +274,9 @@ Calendar.cmd = (() => {
         );
     }
 
-    function renameEvent(oldName, newName) {
+    function renameEvent(args) {
+        if (args.length !== 2) throw new ParseError(`usage: mv <old> <new>`);
+        const [oldName, newName] = args;
         const state = getState();
         const ev = findEvent(oldName);
         if (!ev) throw new Error(`event not found: ${oldName}`);
@@ -220,7 +286,9 @@ Calendar.cmd = (() => {
         save(); rerender();
     }
 
-    function deleteEvent(name) {
+    function deleteEvent(args) {
+        if (args.length !== 1) throw new ParseError(`usage: rm <event>`);
+        const [name] = args;
         const state = getState();
         const wi = state.weekly.findIndex(e => e.name === name);
         if (wi >= 0) {
@@ -248,15 +316,17 @@ Calendar.cmd = (() => {
         }
     }
 
-    function deleteTemplate(name) {
+    function deleteTemplate(args) {
+        if (args.length !== 1) throw new ParseError(`usage: del <template>`);
+        const [name] = args;
         const state = getState();
         if (!state.templates[name]) throw new Error(`template not found: ${name}`);
         for (const ev of [...state.weekly, ...state.dated]) {
             if (ev.template === name) {
                 ev.location = state.templates[name].location;
                 ev.color = state.templates[name].color;
-                ev.duration = state.templates[name].duration;
-                ev.end = ev.start + ev.duration;
+                ev.duration = ev.duration ?? state.templates[name].duration;
+                if (Number.isFinite(ev.duration)) ev.end = ev.start + ev.duration;
                 delete ev.template;
             }
         }
@@ -266,32 +336,67 @@ Calendar.cmd = (() => {
     }
 
     function setLength(args) {
-        if (args.length !== 3) throw new ParseError(`usage: length <event> <date> <duration>`);
+        if (args.length !== 3) throw new ParseError(`usage: length <date> <event> <duration|range>`);
         const state = getState();
-        const [eventName, dateArg, durationArg] = args;
+        const [dateArg, eventName, lengthArg] = args;
+        const date = parseDate('d' + dateArg);
         const ev = findEvent(eventName);
         if (!ev) throw new Error(`event not found: ${eventName}`);
         if (!ev.template || !state.templates[ev.template])
             throw new Error(`event is not templated: ${eventName}`);
 
-        const date = parseDate('d' + dateArg);
-        const [year, month, day] = date.split('-').map(Number);
-        const dow = new Date(year, month - 1, day).getDay() || 7;
-        const occurs = ev.days ? ev.days.includes(dow) : ev.date === date;
-        if (!occurs) throw new Error(`event does not occur on ${date}: ${eventName}`);
+        if (!eventOccursOnDate(ev, date))
+            throw new Error(`event does not occur on ${date}: ${eventName}`);
 
-        const duration = parseDuration(durationArg);
-        if (ev.start + duration > 24 * 60)
-            throw new ParseError(`event exceeds midnight: '${durationArg}'`);
+        let override;
+        if (lengthArg.includes('-')) {
+            const [start, end] = parseRange(lengthArg);
+            override = { start, end };
+        } else {
+            const duration = parseDuration(lengthArg);
+            if (ev.start + duration > 24 * 60)
+                throw new ParseError(`event exceeds midnight: '${lengthArg}'`);
+            override = duration;
+        }
         if (!state.lengthOverrides) state.lengthOverrides = {};
         if (!state.lengthOverrides[date]) state.lengthOverrides[date] = {};
-        state.lengthOverrides[date][ev.id] = duration;
+        state.lengthOverrides[date][ev.id] = override;
+        save(); rerender();
+    }
+
+    function setEventColor(args) {
+        if (args.length < 1 || args.length > 2)
+            throw new ParseError(`usage: color <event> [rgb]`);
+        const [eventName, colorArg] = args;
+        const ev = findEvent(eventName);
+        if (!ev) throw new Error(`event not found: ${eventName}`);
+        if (ev.template) throw new Error(`event is templated: ${eventName}`);
+        ev.color = colorArg === undefined ? Calendar.randomColor() : parseColor(colorArg);
+        save(); rerender();
+    }
+
+    function stopEvent(args) {
+        if (args.length < 1 || args.length > 2)
+            throw new ParseError(`usage: stop <event> [DDMMYY]`);
+        const [eventName, stopDateArg] = args;
+        const ev = findEvent(eventName);
+        if (!ev) throw new Error(`event not found: ${eventName}`);
+        if (!ev.days && !ev.yearly && !ev.monthly)
+            throw new Error(`event is not recurring weekly, monthly, or yearly: ${eventName}`);
+
+        if (stopDateArg === undefined) {
+            delete ev.stopDate;
+        } else {
+            if (!/^\d{6}$/.test(stopDateArg))
+                throw new ParseError(`stop date must be DDMMYY: '${stopDateArg}'`);
+            ev.stopDate = parseDate(`d${stopDateArg}`);
+        }
         save(); rerender();
     }
 
     function setView(rangeStr) {
         const state = getState();
-        const [start, end] = parseViewRange(rangeStr);
+        const [start, end] = parseViewRange(rangeStr || '7-19');
         state.view.startHour = start;
         state.view.endHour = end;
         save(); rerender();
@@ -304,7 +409,7 @@ Calendar.cmd = (() => {
             Math.max(...all.map(r => String(r[i] ?? '').length))
         );
         const headerLine = headers.map((h, i) => h.padEnd(widths[i])).join('  ');
-        const sepLine    = widths.map(w => '─'.repeat(w)).join('  ');
+        const sepLine    = widths.map(w => '-'.repeat(w)).join('  ');
         const dataLines  = rows.map(r =>
             r.map((c, i) => String(c ?? '').padEnd(widths[i])).join('  ')
         );
@@ -316,10 +421,18 @@ Calendar.cmd = (() => {
         const ev = findEvent(name);
         if (!ev) throw new Error(`event not found: ${name}`);
         const template = ev.template && state.templates[ev.template];
-        const duration = template?.duration ?? ev.duration ?? (ev.end - ev.start);
+        const duration = ev.duration ?? template?.duration ?? (ev.end - ev.start);
         const location = template?.location ?? ev.location;
         const isWeekly = !!ev.days;
-        const dayStr = isWeekly ? ev.days.map(d => 'w' + d).join(', ') : ev.date;
+        const isMonthly = !!ev.monthly;
+        const isYearly = !!ev.yearly;
+        const dayStr = isWeekly
+            ? ev.days.map(d => 'w' + d).join(', ')
+            : isYearly
+                ? `y${ev.date.slice(8, 10)}${ev.date.slice(5, 7)}`
+                : isMonthly
+                    ? `m${ev.monthDay}`
+                    : ev.date;
 
         let colorLine;
         if (ev.color) {
@@ -332,9 +445,10 @@ Calendar.cmd = (() => {
 
         const lines = [
             `ev         ${ev.name}`,
-            `  type       ${isWeekly ? 'weekly' : 'dated'}`,
-            `  ${isWeekly ? 'days       ' + dayStr : 'date       ' + dayStr}`,
+            `  type       ${isWeekly ? 'weekly' : isMonthly ? 'monthly' : isYearly ? 'yearly' : 'dated'}`,
+            `  ${isWeekly ? 'days       ' + dayStr : isMonthly ? 'month day  ' + dayStr : 'date       ' + dayStr}`,
             `  time       ${fmtTime(ev.start)} - ${fmtTime(ev.start + duration)}`,
+            ...(ev.stopDate ? [`  stops      ${ev.stopDate}`] : []),
             `  location   ${location}`,
             `  color      ${colorLine}`,
         ].join('\n');
@@ -390,15 +504,21 @@ Calendar.cmd = (() => {
         const state = getState();
         const all = [
             ...state.weekly.map(e => ({ ...e, type: 'weekly' })),
-            ...state.dated.map(e => ({ ...e, type: 'dated' })),
+            ...state.dated.map(e => ({ ...e, type: e.monthly ? 'monthly' : e.yearly ? 'yearly' : 'dated' })),
         ];
         if (!all.length) { window.devConsole.print('(no events)'); return; }
         all.sort((a, b) => a.name.localeCompare(b.name));
         const rows = all.map(e => {
             const template = e.template && state.templates[e.template];
-            const end = template ? e.start + template.duration : e.end;
+            const end = template ? e.start + (e.duration ?? template.duration) : e.end;
             const location = template?.location ?? e.location;
-            const when = e.days ? e.days.map(d => 'w' + d).join(',') : e.date;
+            const when = e.days
+                ? e.days.map(d => 'w' + d).join(',')
+                : e.monthly
+                    ? `m${e.monthDay}`
+                    : e.yearly
+                        ? `y${e.date.slice(8, 10)}${e.date.slice(5, 7)}`
+                        : e.date;
             return [
                 e.name,
                 e.type,
@@ -445,16 +565,16 @@ Calendar.cmd = (() => {
         }
 
         for (const dStr of dates) {
-            const [y, m, d] = dStr.split('-').map(Number);
-            const dow = new Date(y, m - 1, d).getDay() || 7; // 1-7 (mon-sun)
-            
             if (!state.overrides[dStr]) state.overrides[dStr] = [];
             const existing = new Set(state.overrides[dStr]);
             
             if (evNames.length === 0) {
                 // Disable all recurring events currently scheduled for this day
                 for (const ev of state.weekly) {
-                    if (ev.days.includes(dow)) existing.add(ev.id);
+                    if (eventOccursOnDate(ev, dStr)) existing.add(ev.id);
+                }
+                for (const ev of state.dated) {
+                    if ((ev.yearly || ev.monthly) && eventOccursOnDate(ev, dStr)) existing.add(ev.id);
                 }
             } else {
                 // Disable specific events
@@ -563,12 +683,14 @@ Calendar.cmd = (() => {
     return {
         addDistance, addTemplate, addEvent, addCompact, addTemplated, addTemplatedCompact,
         item,
+        stopEvent,
         renameEvent,
         deleteEvent, deleteTemplate, setView, setDays,
         printEvent, printTemplate, printDistances,
         printAllTemplates, printAllEvents,
         addOverride, restoreOverride,
         setLength,
+        setEventColor,
         dumpAll
     };
 })();

@@ -188,13 +188,14 @@
             resizeTimer = setTimeout(() => render(), 120);
         });
 
-        // Press q to return home (when in calendar and not typing in the console)
+        // Press q or Escape to return home (unless the console is active).
         document.addEventListener('keydown', (e) => {
-            if (e.key !== 'q' && e.key !== 'Q') return;
+            if (e.key !== 'q' && e.key !== 'Q' && e.key !== 'Escape') return;
             if (!document.body.classList.contains('view-calendar')) return;
             if (window.devConsole?.pendingPrompt) return;
             const active = document.activeElement;
             if (active && window.devConsole?.contains(active)) return;
+            if (e.key === 'Escape') e.preventDefault();
             goHome();
         });
     }
