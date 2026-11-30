@@ -39,7 +39,6 @@ class DevConsole extends HTMLElement {
 
         this._bindToggle();
         this._bindInput();
-        this._bindMobileViewport();
         this._bindDrag();
         this._bindResize();
         this._bindCloseButton();
@@ -101,28 +100,6 @@ class DevConsole extends HTMLElement {
         };
         bindInput(this.inputEl, cmd => this.execute(cmd));
         bindInput(this.mobileInputEl, cmd => this.executeMobile(cmd));
-    }
-
-    _bindMobileViewport() {
-        if (!this.mobileInputEl) return;
-        const root = document.documentElement;
-
-        const updateViewport = () => {
-            const viewport = window.visualViewport;
-            root.style.setProperty(
-                '--mobile-visual-height',
-                `${viewport?.height ?? window.innerHeight}px`
-            );
-            root.style.setProperty(
-                '--mobile-visual-top',
-                `${viewport?.offsetTop ?? 0}px`
-            );
-        };
-
-        updateViewport();
-        window.addEventListener('resize', updateViewport);
-        window.visualViewport?.addEventListener('resize', updateViewport);
-        window.visualViewport?.addEventListener('scroll', updateViewport);
     }
 
     _loadCommandHistory() {
