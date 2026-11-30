@@ -105,33 +105,21 @@ class DevConsole extends HTMLElement {
 
     _bindMobileViewport() {
         if (!this.mobileInputEl) return;
-        const calendarView = document.querySelector('.calendar-view');
-        if (!calendarView) return;
+        const root = document.documentElement;
 
         const updateViewport = () => {
-            if (document.activeElement !== this.mobileInputEl) return;
             const viewport = window.visualViewport;
-            calendarView.style.setProperty(
+            root.style.setProperty(
                 '--mobile-visual-height',
                 `${viewport?.height ?? window.innerHeight}px`
             );
-            calendarView.style.setProperty(
+            root.style.setProperty(
                 '--mobile-visual-top',
                 `${viewport?.offsetTop ?? 0}px`
             );
-            calendarView.classList.add('keyboard-open');
-        };
-        const resetViewport = () => {
-            calendarView.classList.remove('keyboard-open');
-            calendarView.style.removeProperty('--mobile-visual-height');
-            calendarView.style.removeProperty('--mobile-visual-top');
         };
 
-        this.mobileInputEl.addEventListener('focus', () => {
-            updateViewport();
-            requestAnimationFrame(updateViewport);
-        });
-        this.mobileInputEl.addEventListener('blur', resetViewport);
+        updateViewport();
         window.addEventListener('resize', updateViewport);
         window.visualViewport?.addEventListener('resize', updateViewport);
         window.visualViewport?.addEventListener('scroll', updateViewport);

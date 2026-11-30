@@ -750,16 +750,25 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     .calendar-view {
         display: block;
         padding: 0;
-        overflow-x: hidden;
-        overflow-y: auto;
-    }
-    body:not(.view-calendar) .calendar-view {
-        overflow: hidden;
-    }
-    .calendar-view.keyboard-open {
         top: var(--mobile-visual-top, 0px);
         bottom: auto;
         height: var(--mobile-visual-height, 100dvh);
+        overflow-x: hidden;
+        overflow-y: auto;
+    }
+    body.view-calendar .calendar-view {
+        position: relative;
+        inset: auto;
+        width: 100%;
+        top: auto;
+        bottom: auto;
+        height: auto;
+        min-height: var(--mobile-visual-height, 100dvh);
+        overflow: visible;
+    }
+    body:not(.view-calendar) .calendar-view {
+        position: fixed;
+        overflow: hidden;
     }
     body.view-calendar .bg-shapes {
         display: none;
@@ -807,8 +816,7 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     }
     .cal-main {
         flex: 0 0 auto;
-        height: 100vh;
-        height: 100dvh;
+        height: var(--mobile-visual-height, 100dvh);
         min-height: 0;
     }
     .cal-header {

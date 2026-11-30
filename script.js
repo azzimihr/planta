@@ -1,4 +1,9 @@
 document.addEventListener('DOMContentLoaded', () => {
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./sw.js')
+            .catch(error => console.error('[pwa] service worker registration failed', error));
+    }
+
     // --- Live Clock ---
     const clockElement = document.getElementById('clock');
     function updateTime() {

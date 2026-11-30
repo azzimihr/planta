@@ -185,10 +185,12 @@
         setInterval(renderNowLine, 1000);
 
         let resizeTimer = null;
-        window.addEventListener('resize', () => {
+        const handleViewportResize = () => {
             clearTimeout(resizeTimer);
             resizeTimer = setTimeout(() => render(), 120);
-        });
+        };
+        window.addEventListener('resize', handleViewportResize);
+        window.visualViewport?.addEventListener('resize', handleViewportResize);
 
         // Press q or Escape to return home (unless the console is active).
         document.addEventListener('keydown', (e) => {

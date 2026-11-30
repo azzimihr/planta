@@ -357,14 +357,33 @@ body.view-calendar {
 }
 
 @media (max-width: 680px) {
+    .bg-webgl,
+    .bg-base,
+    .bg-shapes,
+    .bg-glass {
+        position: fixed;
+    }
+
     html {
         height: 100%;
-        overflow: hidden;
+        overflow-x: hidden;
+        overflow-y: auto;
     }
 
     body,
     .mind-space {
-        height: 100dvh;
+        height: var(--mobile-visual-height, 100dvh);
+    }
+    body.view-calendar {
+        height: auto;
+        min-height: var(--mobile-visual-height, 100dvh);
+        overflow: visible;
+    }
+    body.view-calendar .mind-space {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
     }
 
     .status-label-desktop {
