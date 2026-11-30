@@ -753,6 +753,14 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
         overflow-x: hidden;
         overflow-y: auto;
     }
+    body:not(.view-calendar) .calendar-view {
+        overflow: hidden;
+    }
+    .calendar-view.keyboard-open {
+        top: var(--mobile-visual-top, 0px);
+        bottom: auto;
+        height: var(--mobile-visual-height, 100dvh);
+    }
     body.view-calendar .bg-shapes {
         display: none;
     }

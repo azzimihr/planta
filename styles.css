@@ -357,6 +357,16 @@ body.view-calendar {
 }
 
 @media (max-width: 680px) {
+    html {
+        height: 100%;
+        overflow: hidden;
+    }
+
+    body,
+    .mind-space {
+        height: 100dvh;
+    }
+
     .status-label-desktop {
         display: none;
     }

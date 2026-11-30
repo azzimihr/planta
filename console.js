@@ -39,6 +39,7 @@ class DevConsole extends HTMLElement {
 
         this._bindToggle();
         this._bindInput();
+        this._bindMobileViewport();
         this._bindDrag();
         this._bindResize();
         this._bindCloseButton();
@@ -100,6 +101,40 @@ class DevConsole extends HTMLElement {
         };
         bindInput(this.inputEl, cmd => this.execute(cmd));
         bindInput(this.mobileInputEl, cmd => this.executeMobile(cmd));
+    }
+
+    _bindMobileViewport() {
+        if (!this.mobileInputEl) return;
+        const calendarView = document.querySelector('.calendar-view');
+        if (!calendarView) return;
+
+        const updateViewport = () => {
+            if (document.activeElement !== this.mobileInputEl) return;
+            const viewport = window.visualViewport;
+            calendarView.style.setProperty(
+                '--mobile-visual-height',
+                `${viewport?.height ?? window.innerHeight}px`
+            );
+            calendarView.style.setProperty(
+                '--mobile-visual-top',
+                `${viewport?.offsetTop ?? 0}px`
+            );
+            calendarView.classList.add('keyboard-open');
+        };
+        const resetViewport = () => {
+            calendarView.classList.remove('keyboard-open');
+            calendarView.style.removeProperty('--mobile-visual-height');
+            calendarView.style.removeProperty('--mobile-visual-top');
+        };
+
+        this.mobileInputEl.addEventListener('focus', () => {
+            updateViewport();
+            requestAnimationFrame(updateViewport);
+        });
+        this.mobileInputEl.addEventListener('blur', resetViewport);
+        window.addEventListener('resize', updateViewport);
+        window.visualViewport?.addEventListener('resize', updateViewport);
+        window.visualViewport?.addEventListener('scroll', updateViewport);
     }
 
     _loadCommandHistory() {
