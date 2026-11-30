@@ -28,6 +28,7 @@
     height: 18px;
     cursor: nwse-resize;
     z-index: 5;
+    touch-action: none;
     /* Diagonal stripes as a visual affordance */
     background:
         linear-gradient(135deg,
@@ -99,6 +100,7 @@ dev-console.open {
     border-bottom: 1px solid var(--console-border);
     cursor: grab;
     user-select: none;
+    touch-action: none;
     flex-shrink: 0;
 }
 
@@ -199,10 +201,40 @@ dev-console.open {
     display: none;
 }
 
+.mobile-console-history-button {
+    display: none;
+    flex: 0 0 28px;
+    height: 28px;
+    margin-left: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--console-prompt);
+    font: 500 1.15rem var(--console-font);
+    line-height: 1;
+    touch-action: manipulation;
+    transform: translateY(1px);
+    transition: background-color 0.15s ease;
+}
+
+.mobile-console-history-button:hover,
+.mobile-console-history-button:focus-visible {
+    background: rgba(136, 255, 0, 0.2);
+}
+
+.mobile-console-history-button[data-history-direction="1"] {
+    transform: translate(-5px, 1px);
+}
+
 @media (max-width: 680px) {
     dev-console {
         background: #264312;
         backdrop-filter: blur(min(var(--console-blur), 4px));
         -webkit-backdrop-filter: blur(min(var(--console-blur), 4px));
+    }
+
+    .mobile-console-history-button {
+        display: block;
     }
 }

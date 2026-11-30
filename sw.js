@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'aio-pwa-';
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const APP_URL = new URL('./index.html', self.location.href).href;
 const APP_SHELL = [
     './',
@@ -69,14 +69,20 @@ self.addEventListener('fetch', event => {
     }
 
     event.respondWith((async () => {
-        const cached = await caches.match(request);
-        if (cached) return cached;
-
-        const response = await fetch(request);
-        if (response.ok) {
-            const cache = await caches.open(CACHE_NAME);
-            await cache.put(request, response.clone());
+        try {
+            const response = await fetch(request, { cache: 'no-cache' });
+            if (response.ok) {
+                const cache = await caches.open(CACHE_NAME);
+                await cache.put(request, response.clone());
+            }
+            return response;
+        } catch (error) {
+            const cached = await caches.match(request);
+            if (cached) {
+                console.info(`[pwa] serving cached resource while offline: ${url.pathname}`);
+                return cached;
+            }
+            throw error;
         }
-        return response;
     })());
 });

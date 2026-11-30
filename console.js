@@ -67,6 +67,21 @@ class DevConsole extends HTMLElement {
     }
 
     _bindInput() {
+        const navigateHistory = (input, direction) => {
+            if (direction < 0 && this.historyIndex > 0) {
+                this.historyIndex--;
+                input.value = this.commandHistory[this.historyIndex];
+            } else if (direction > 0) {
+                if (this.historyIndex < this.commandHistory.length - 1) {
+                    this.historyIndex++;
+                    input.value = this.commandHistory[this.historyIndex];
+                } else {
+                    this.historyIndex = this.commandHistory.length;
+                    input.value = '';
+                }
+            }
+        };
+
         const bindInput = (input, execute) => {
             if (!input) return;
             input.addEventListener('keydown', (e) => {
@@ -82,25 +97,26 @@ class DevConsole extends HTMLElement {
                 }
                 else if (e.key === 'ArrowUp') {
                     e.preventDefault();
-                    if (this.historyIndex > 0) {
-                        this.historyIndex--;
-                        input.value = this.commandHistory[this.historyIndex];
-                    }
+                    navigateHistory(input, -1);
                 }
                 else if (e.key === 'ArrowDown') {
                     e.preventDefault();
-                    if (this.historyIndex < this.commandHistory.length - 1) {
-                        this.historyIndex++;
-                        input.value = this.commandHistory[this.historyIndex];
-                    } else {
-                        this.historyIndex = this.commandHistory.length;
-                        input.value = '';
-                    }
+                    navigateHistory(input, 1);
                 }
             });
         };
         bindInput(this.inputEl, cmd => this.execute(cmd));
         bindInput(this.mobileInputEl, cmd => this.executeMobile(cmd));
+        document.querySelectorAll('.mobile-console-history-button').forEach(button => {
+            button.addEventListener('pointerdown', event => event.preventDefault());
+            button.addEventListener('click', () => {
+                navigateHistory(
+                    this.mobileInputEl,
+                    Number(button.dataset.historyDirection)
+                );
+                this.mobileInputEl?.focus({ preventScroll: true });
+            });
+        });
     }
 
     _loadCommandHistory() {

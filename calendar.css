@@ -726,8 +726,8 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
         /* font-family: var(--cal-mono); */
     }
     .cal-arrow{
-        width: 34px;
-        height: 34px;
+        width: 33px;
+        height: 33px;
     }
     .cal-alarm {
         width: 7px;
