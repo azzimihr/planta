@@ -13,7 +13,8 @@ class DevConsole extends HTMLElement {
             <div class="console-history"></div>
             <div class="console-input-row">
                 <span class="console-prompt">]</span>
-                <input type="text" class="console-input" autocomplete="off" spellcheck="false">
+                <input type="text" class="console-input" name="console-command"
+                       autocomplete="off" spellcheck="false">
             </div>
             <div class="console-resize" title="resize"></div>
         `;
