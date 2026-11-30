@@ -191,6 +191,14 @@ dev-console.open {
     caret-color: var(--console-prompt);
 }
 
+.console-input[type="search"] {
+    appearance: none;
+    -webkit-appearance: none;
+}
+.console-input[type="search"]::-webkit-search-cancel-button {
+    display: none;
+}
+
 @media (max-width: 680px) {
     dev-console {
         background: #264312;
