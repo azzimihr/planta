@@ -12,7 +12,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Floaty Physics Engine ---
     const shards = document.querySelectorAll('.menu-shard');
-    const shapes = document.querySelectorAll('.shape');
     const mobileViewport = window.matchMedia('(max-width: 680px)');
 
     let mouseX = 0, mouseY = 0;
@@ -37,21 +36,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    let lastShardFrameTime = 0;
-    let lastBackgroundFrameTime = 0;
+    let shardAnimationActive = false;
+    let shardTimerId = 0;
+    let shardFrameId = 0;
 
     function animateShards(timestamp) {
-        requestAnimationFrame(animateShards);
-        if (!document.body.classList.contains('view-home')) return;
-
-        const targetFPS = mobileViewport.matches ? 30 : 48;
-        if (timestamp - lastShardFrameTime < 1000 / targetFPS) return;
-        lastShardFrameTime = timestamp;
-
-        if (mobileViewport.matches) {
-            shards.forEach(shard => shard.style.transform = 'none');
-            return;
-        }
+        if (!document.body.classList.contains('view-home') || mobileViewport.matches) return;
 
         mouseX += (targetX - mouseX) * 0.05;
         mouseY += (targetY - mouseY) * 0.05;
@@ -80,36 +70,47 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    function animateBackground(timestamp) {
-        requestAnimationFrame(animateBackground);
+    function scheduleShardAnimation() {
+        if (!shardAnimationActive || shardTimerId || shardFrameId) return;
+        shardTimerId = window.setTimeout(() => {
+            shardTimerId = 0;
+            shardFrameId = requestAnimationFrame(timestamp => {
+                shardFrameId = 0;
+                if (!shardAnimationActive) return;
+                animateShards(timestamp);
+                scheduleShardAnimation();
+            });
+        }, 1000 / 48);
+    }
 
-        const view = document.body;
-        const isGoalsView = view.classList.contains('view-goals');
-        if (isGoalsView) return;
+    function updateShardAnimation() {
+        const shouldAnimate = !mobileViewport.matches
+            && document.body.classList.contains('view-home')
+            && document.visibilityState !== 'hidden';
 
-        const isHomeView = view.classList.contains('view-home');
-        const targetFPS = mobileViewport.matches ? 15 : isHomeView ? 24 : 30;
-        const frameInterval = 1000 / targetFPS;
-        if (timestamp - lastBackgroundFrameTime < frameInterval) return;
-        lastBackgroundFrameTime = timestamp;
-
-        if (!isHomeView) {
-            mouseX += (targetX - mouseX) * 0.05;
-            mouseY += (targetY - mouseY) * 0.05;
+        if (!shouldAnimate) {
+            shardAnimationActive = false;
+            window.clearTimeout(shardTimerId);
+            shardTimerId = 0;
+            if (shardFrameId) cancelAnimationFrame(shardFrameId);
+            shardFrameId = 0;
+            if (mobileViewport.matches)
+                shards.forEach(shard => shard.style.transform = 'none');
+            return;
         }
 
-        const t = timestamp * 0.001;
-        shapes.forEach((shape, i) => {
-            const speed = (i + 1) * 25;
-            const rot = t * (i + 1) * 4;
-            const parallaxX = mouseX * speed;
-            const parallaxY = mouseY * speed;
-            shape.style.transform =
-                `translate3d(${parallaxX}px, ${parallaxY}px, 0) rotate(${rot}deg)`;
-        });
+        if (shardAnimationActive) return;
+        shardAnimationActive = true;
+        scheduleShardAnimation();
     }
-    requestAnimationFrame(animateShards);
-    requestAnimationFrame(animateBackground);
+
+    mobileViewport.addEventListener('change', updateShardAnimation);
+    document.addEventListener('visibilitychange', updateShardAnimation);
+    new MutationObserver(updateShardAnimation).observe(document.body, {
+        attributes: true,
+        attributeFilter: ['class'],
+    });
+    updateShardAnimation();
 
     // --- Backtick hint opens console ---
     document.getElementById('kbd-console')?.addEventListener('click', () => {

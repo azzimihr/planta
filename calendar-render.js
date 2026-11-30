@@ -104,7 +104,7 @@ Calendar.render = (() => {
             getComputedStyle(document.documentElement).getPropertyValue('--cal-hour-height')
         ) || 72;
         const hourPx = availH > 0
-            ? Math.max(cssBase, Math.floor(availH / totalHours))
+            ? Math.max(cssBase, availH / totalHours)
             : cssBase;
         const totalPx = totalHours * hourPx;
 
@@ -164,10 +164,16 @@ Calendar.render = (() => {
                 if (top > totalPx) continue;
 
                 const travelPx = ev.travel * (hourPx / 60);
+                const durationPx = Math.max(0, ev.end - ev.start) * (hourPx / 60);
+                const leaveBy = ev.start - ev.travel;
+                const bodyHeight = height - travelPx;
+                const isShort = height < 36;
+                const tooltipTop = travelPx + Math.max(bodyHeight, isShort ? 22 : 0);
                 const color = effectiveColor(ev) || 'var(--cal-accent)';
                 const eventClasses = ['cal-event'];
                 if (ev.isOverlapping) eventClasses.push('is-overlapping');
-                if (height < 36) eventClasses.push('is-short');
+                if (isShort) eventClasses.push('is-short');
+                if (bodyHeight < 42) eventClasses.push('is-stacked-time-too-short');
                 const cls = eventClasses.join(' ');
 
                 // Fetch items from the template for the tooltip
@@ -179,14 +185,12 @@ Calendar.render = (() => {
                     }
                 }
 
-                html += `<div class="${cls}" style="top:${top}px;height:${height}px;--ev-color:${color}">`;
+                html += `<div class="${cls}" style="top:${top}px;height:${height}px;` +
+                    `--ev-color:${color};--ev-travel-height:${travelPx}px;` +
+                    `--ev-duration-height:${durationPx}px;--ev-tooltip-top:${tooltipTop}px">`;
                 if (travelPx > 0) {
-                    const showLabel = travelPx >= 16;
-                    const leaveBy = ev.start - ev.travel;
                     html += `<div class="cal-event-travel" style="height:${travelPx}px">`;
-                    if (showLabel) {
-                        html += `<span class="cal-event-travel-label">leave ${fmtTime(leaveBy)}</span>`;
-                    }
+                    html += `<span class="cal-event-travel-label">leave ${fmtTime(leaveBy)}</span>`;
                     html += `</div>`;
                 }
                 
@@ -203,7 +207,14 @@ Calendar.render = (() => {
                 html += `<span class="cal-event-time">${fmtTime(ev.start)}</span>`;
                 html += `</div>`;
                 html += `</div>`;
+                html += `<div class="cal-event-tooltip">`;
+                html += `<div class="cal-event-tooltip-name">${ev.name}</div>`;
+                if (travelPx > 0) {
+                    html += `<div class="cal-event-tooltip-leave">leave ${fmtTime(leaveBy)}</div>`;
+                }
+                html += `<div class="cal-event-range">${fmtTime(ev.start)}–${fmtTime(ev.end)}</div>`;
                 if (itemsHtml) html += itemsHtml;
+                html += `</div>`;
                 html += `</div>`;
             }
 

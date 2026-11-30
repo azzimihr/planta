@@ -193,6 +193,7 @@ dev-console.open {
 
 @media (max-width: 680px) {
     dev-console {
+        background: #264312;
         backdrop-filter: blur(min(var(--console-blur), 4px));
         -webkit-backdrop-filter: blur(min(var(--console-blur), 4px));
     }

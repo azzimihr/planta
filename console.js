@@ -20,10 +20,12 @@ class DevConsole extends HTMLElement {
 
         this.historyEl = this.querySelector('.console-history');
         this.inputEl   = this.querySelector('.console-input');
+        this.mobileInputEl = document.querySelector('.mobile-console-input');
         this.titlebar  = this.querySelector('.console-titlebar');
         this.resizeEl  = this.querySelector('.console-resize');
         this.isOpen    = false;
         this.pendingPrompt = null;
+        this.outputHandler = null;
 
         this.commands = {};
         this.commandHistory = this._loadCommandHistory();
@@ -64,35 +66,40 @@ class DevConsole extends HTMLElement {
     }
 
     _bindInput() {
-        this.inputEl.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                const cmd = this.inputEl.value.trim();
-                if (cmd) {
-                    this.execute(cmd);
-                    this._recordCommand(cmd);
-                }
-                this.historyIndex = this.commandHistory.length;
-                this.inputEl.value = '';
-            }
-            else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                if (this.historyIndex > 0) {
-                    this.historyIndex--;
-                    this.inputEl.value = this.commandHistory[this.historyIndex];
-                }
-            }
-            else if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                if (this.historyIndex < this.commandHistory.length - 1) {
-                    this.historyIndex++;
-                    this.inputEl.value = this.commandHistory[this.historyIndex];
-                } else {
+        const bindInput = (input, execute) => {
+            if (!input) return;
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const cmd = input.value.trim();
+                    if (cmd) {
+                        execute(cmd);
+                        this._recordCommand(cmd);
+                    }
                     this.historyIndex = this.commandHistory.length;
-                    this.inputEl.value = '';
+                    input.value = '';
                 }
-            }
-        });
+                else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (this.historyIndex > 0) {
+                        this.historyIndex--;
+                        input.value = this.commandHistory[this.historyIndex];
+                    }
+                }
+                else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if (this.historyIndex < this.commandHistory.length - 1) {
+                        this.historyIndex++;
+                        input.value = this.commandHistory[this.historyIndex];
+                    } else {
+                        this.historyIndex = this.commandHistory.length;
+                        input.value = '';
+                    }
+                }
+            });
+        };
+        bindInput(this.inputEl, cmd => this.execute(cmd));
+        bindInput(this.mobileInputEl, cmd => this.executeMobile(cmd));
     }
 
     _loadCommandHistory() {
@@ -246,6 +253,10 @@ class DevConsole extends HTMLElement {
     }
 
     print(text, type = 'output') {
+        if (this.outputHandler && type !== 'input') {
+            this.outputHandler(text, type);
+            return;
+        }
         const line = document.createElement('div');
         line.className = `console-line console-${type}`;
         line.textContent = text;
@@ -286,8 +297,21 @@ class DevConsole extends HTMLElement {
             this.print(`invalid command: '${name}'`, 'error');
             return;
         }
-        try { cmd(...args); }
+        try { return cmd(...args); }
         catch (err) { this.print(`error: ${err.message}`, 'error'); }
+    }
+
+    executeMobile(rawCmd) {
+        const output = [];
+        const previousOutputHandler = this.outputHandler;
+        this.outputHandler = text => output.push(String(text));
+        try {
+            const result = this.execute(rawCmd);
+            if (result !== undefined) output.push(String(result));
+        } finally {
+            this.outputHandler = previousOutputHandler;
+        }
+        if (output.length) window.alert(output.join('\n'));
     }
 }
 

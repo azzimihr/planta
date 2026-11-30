@@ -14,16 +14,18 @@
         const grid = document.getElementById('cal-grid');
         const rangeEl = document.getElementById('cal-range');
         grid?.classList.add('is-switching');
-        rangeEl?.classList.add(delta > 0 ? 'switch-left' : 'switch-right');
+        const exitClass = delta > 0 ? 'range-exit-left' : 'range-exit-right';
+        const enterClass = delta > 0 ? 'range-enter-right' : 'range-enter-left';
+        rangeEl?.classList.add(exitClass);
         setTimeout(() => {
             const ws = getWeekStart();
             ws.setDate(ws.getDate() + delta * 7);
             render();
             grid?.classList.remove('is-switching');
+            rangeEl?.classList.remove('range-exit-left', 'range-exit-right');
+            rangeEl?.classList.add(enterClass);
+            setTimeout(() => rangeEl?.classList.remove(enterClass), 120);
         }, 200);
-        setTimeout(() => {
-            rangeEl?.classList.remove('switch-left', 'switch-right');
-        }, 600);
     }
 
     function goToday() {
@@ -194,7 +196,10 @@
             if (!document.body.classList.contains('view-calendar')) return;
             if (window.devConsole?.pendingPrompt) return;
             const active = document.activeElement;
-            if (active && window.devConsole?.contains(active)) return;
+            if (active && (
+                window.devConsole?.contains(active) ||
+                active.classList.contains('mobile-console-input')
+            )) return;
             if (e.key === 'Escape') e.preventDefault();
             goHome();
         });
