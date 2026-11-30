@@ -725,12 +725,16 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
         font-size: 11px;
         /* font-family: var(--cal-mono); */
     }
+    .cal-arrow{
+        width: 34px;
+        height: 34px;
+    }
     .cal-alarm {
         width: 7px;
         right: 1px;
         top: 2px;
         border-radius: 1px;
-        height: 10px;
+        height: 18px;
         box-shadow: none;
     }
     .cal-alarm.is-on {
@@ -821,7 +825,7 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     }
     .cal-header {
         gap: 0.4rem;
-        padding: 0.5rem;
+        padding: 0rem;
     }
     .cal-range {
         font-size: 1.1rem;
@@ -842,8 +846,8 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
         font-family: var(--console-font);
     }
     :root {
-        --cal-head-h: 36px;
-        --cal-gutter: 36px;
+        --cal-head-h: 34px;
+        --cal-gutter: 33px;
     }
     .cal-day-head {
         backdrop-filter: blur(4px);
@@ -851,5 +855,15 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     }
     .cal-head {
         font-size: calc(0.95rem - 2px);
+    }
+    body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status {
+        width: 18px;
+        height: 18px;
+    }
+    body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark {
+        height: 10px;
+    }
+    body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::before {
+        height: 6px;
     }
 }
