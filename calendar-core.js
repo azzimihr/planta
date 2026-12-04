@@ -3,6 +3,7 @@
 const Calendar = (() => {
     const STORAGE_KEY = 'dashboard.calendar';
     const FIREBASE_UNSYNCED_KEY = 'dashboard.firebase.unsynced';
+    const SYNC_META_KEY = 'dashboard.firebase.meta';
     const VERSION = 1;
 
     const DEFAULT_STATE = () => ({
@@ -25,6 +26,31 @@ const Calendar = (() => {
     let weekStart = null;
     let firebaseUnsynced = null;
     let saveRevision = 0;
+    let syncMeta = null;
+
+    function readSyncMeta() {
+        if (syncMeta === null) {
+            try {
+                const raw = localStorage.getItem(SYNC_META_KEY);
+                const parsed = raw ? JSON.parse(raw) : null;
+                syncMeta = parsed && typeof parsed === 'object' ? parsed : {};
+            } catch (e) {
+                console.warn('[calendar] sync meta load failed', e);
+                syncMeta = {};
+            }
+        }
+        return syncMeta;
+    }
+
+    function setSyncMeta(partial) {
+        syncMeta = { ...readSyncMeta(), ...(partial || {}) };
+        try {
+            localStorage.setItem(SYNC_META_KEY, JSON.stringify(syncMeta));
+        } catch (e) {
+            console.warn('[calendar] sync meta save failed', e);
+        }
+        return syncMeta;
+    }
 
     function setFirebaseUnsynced(unsynced) {
         firebaseUnsynced = unsynced;
@@ -54,12 +80,13 @@ const Calendar = (() => {
 
     function markFirebaseUnsynced() {
         saveRevision++;
+        setSyncMeta({ modifiedAt: Date.now() });
         setFirebaseUnsynced(true);
     }
 
     class ParseError extends Error {}
 
-    const RE_TIME  = /^(1[0-2]|[1-9]|[abc])(?:\.([0-9]{1,2}))?([ap])?$/;
+    const RE_TIME  = /^(1[0-2]|[1-9]|[a-f])(?:\.([0-9]{1,2}))?([ap])?$/;
     const RE_DURATION = /^([0-9]{1,2}|[a-f])(?:\.([0-9]{1,2}))?$/i;
     const RE_DIST  = /^(\d{1,2})(?:\.([0-9]{1,2}))?$/;
     const RE_DAYS  = /^w(\d(?:,\d)*)$/;
@@ -113,9 +140,8 @@ const Calendar = (() => {
 
         let h;
         const hs = m[1];
-        if (hs === 'a') h = 10;
-        else if (hs === 'b') h = 11;
-        else if (hs === 'c') h = 12;
+        const letterHours = { a: 10, b: 11, c: 12, d: 13, e: 14, f: 15 };
+        if (hs in letterHours) h = letterHours[hs];
         else h = parseInt(hs, 10);
 
         let min = 0;
@@ -138,12 +164,23 @@ const Calendar = (() => {
         } else {
             if (h >= 7 && h <= 12)      hour24 = h;
             else if (h >= 1 && h <= 6)  hour24 = h + 12;
+            else if (h >= 13 && h <= 15) hour24 = h; // d/e/f: explicit 24-hour times
             else                        throw new ParseError(`cannot deduce am/pm for hour ${h}`);
         }
+        if (hour24 > 23) throw new ParseError(`invalid time: '${s}'`);
         return hour24 * 60 + min;
     }
 
     function parseRange(s) {
+        if (s.includes('+')) {
+            const parts = s.split('+');
+            if (parts.length !== 2) throw new ParseError(`invalid range: '${s}'`);
+            const start = parseTime(parts[0]);
+            const end = start + parseDuration(parts[1]);
+            if (end > 24 * 60)
+                throw new ParseError(`range exceeds midnight: '${s}'`);
+            return [start, end];
+        }
         const parts = s.split('-');
         if (parts.length !== 2) throw new ParseError(`invalid range: '${s}'`);
         const start = parseTime(parts[0]);
@@ -444,6 +481,7 @@ const Calendar = (() => {
         replaceState, load, save,
         hasUnsyncedChanges, getSaveRevision: () => saveRevision,
         markFirebaseUnsynced, markFirebaseSynced,
+        getSyncMeta: readSyncMeta, setSyncMeta,
         nextEventId,
 
         getWeekStart: ensureWeekStart,

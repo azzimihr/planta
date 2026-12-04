@@ -25,6 +25,8 @@ class DevConsole extends HTMLElement {
         this.titlebar  = this.querySelector('.console-titlebar');
         this.resizeEl  = this.querySelector('.console-resize');
         this.isOpen    = false;
+        this.isMaximized = false;
+        this._preMaximizeStyle = null;
         this.pendingPrompt = null;
         this.outputHandler = null;
 
@@ -42,6 +44,7 @@ class DevConsole extends HTMLElement {
         this._bindInput();
         this._bindDrag();
         this._bindResize();
+        this._bindMaximize();
         this._bindCloseButton();
         this._bindViewportClamp();
 
@@ -158,21 +161,40 @@ class DevConsole extends HTMLElement {
         let dragging = false;
         let offsetX = 0;
         let offsetY = 0;
+        let startX = 0;
+        let startY = 0;
 
         const onDown = (e) => {
             if (e.target.closest('.console-close')) return;
             dragging = true;
+            startX = e.clientX;
+            startY = e.clientY;
+            this.titlebar.setPointerCapture(e.pointerId);
+            if (this.isMaximized) return; // un-maximize on first actual movement
             const rect = this.getBoundingClientRect();
             offsetX = e.clientX - rect.left;
             offsetY = e.clientY - rect.top;
             this.style.left = `${rect.left}px`;
             this.style.top  = `${rect.top}px`;
-            this.titlebar.setPointerCapture(e.pointerId);
-            e.preventDefault();
         };
 
         const onMove = (e) => {
             if (!dragging) return;
+            if (this.isMaximized) {
+                // Don't restore on pointerdown: that would break double-click.
+                if (Math.hypot(e.clientX - startX, e.clientY - startY) < 4) return;
+                const fraction = Math.min(1, Math.max(0, e.clientX / window.innerWidth));
+                this.toggleMaximize(false);
+                const rect = this.getBoundingClientRect();
+                let left = e.clientX - rect.width * fraction;
+                let top = e.clientY - 16;
+                left = Math.max(0, Math.min(window.innerWidth - rect.width, left));
+                top = Math.max(0, Math.min(window.innerHeight - rect.height, top));
+                this.style.left = `${left}px`;
+                this.style.top = `${top}px`;
+                offsetX = e.clientX - left;
+                offsetY = e.clientY - top;
+            }
             let x = e.clientX - offsetX;
             let y = e.clientY - offsetY;
             const w = this.offsetWidth;
@@ -202,6 +224,7 @@ class DevConsole extends HTMLElement {
         const MIN_W = 320, MIN_H = 220;
 
         const onDown = (e) => {
+            if (this.isMaximized) return;
             resizing = true;
             startX = e.clientX; startY = e.clientY;
             const rect = this.getBoundingClientRect();
@@ -238,8 +261,48 @@ class DevConsole extends HTMLElement {
         this.resizeEl.addEventListener('pointercancel', onUp);
     }
 
+    _bindMaximize() {
+        this.titlebar.addEventListener('dblclick', (event) => {
+            if (event.target.closest('.console-close')) return;
+            event.preventDefault();
+            this.toggleMaximize();
+        });
+    }
+
+    toggleMaximize(force) {
+        const next = typeof force === 'boolean' ? force : !this.isMaximized;
+        if (next === this.isMaximized) return;
+        this.isMaximized = next;
+
+        if (next) {
+            this._preMaximizeStyle = {
+                left: this.style.left,
+                top: this.style.top,
+                width: this.style.width,
+                height: this.style.height,
+            };
+            this.style.left = '';
+            this.style.top = '';
+            this.style.width = '';
+            this.style.height = '';
+            this.classList.add('console-maximized');
+        } else {
+            this.classList.remove('console-maximized');
+            const saved = this._preMaximizeStyle;
+            if (saved) {
+                this.style.left = saved.left;
+                this.style.top = saved.top;
+                this.style.width = saved.width;
+                this.style.height = saved.height;
+            }
+            this._preMaximizeStyle = null;
+            this._clampToViewport?.();
+        }
+    }
+
     _bindViewportClamp() {
         const clamp = () => {
+            if (this.isMaximized) return;
             const rect = this.getBoundingClientRect();
             const vw = window.innerWidth;
             const vh = window.innerHeight;
@@ -261,6 +324,7 @@ class DevConsole extends HTMLElement {
             this.style.left   = x + 'px';
             this.style.top    = y + 'px';
         };
+        this._clampToViewport = clamp;
         window.addEventListener('resize', clamp);
         setTimeout(clamp, 0);
     }

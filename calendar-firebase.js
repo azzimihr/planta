@@ -130,25 +130,37 @@ Calendar.firebase = (() => {
     async function exportState() {
         const { database } = await ensure();
         await requireUser();
+        // Capture the real last-edit time before the export's own save() bumps it.
+        const previous = Calendar.getSyncMeta();
         const state = Calendar.normalizeState(Calendar.getState());
         Calendar.replaceState(state);
         Calendar.save();
         const calendarState = JSON.parse(JSON.stringify(Calendar.getState()));
         const goalsState = Goals.getState();
         const revision = Calendar.getSaveRevision();
+        // One timestamp pair for the whole calendar+goals package. "modifiedAt"
+        // is when the local data last changed; "savedAt" is when it was pushed.
+        const now = Date.now();
+        const meta = {
+            modifiedAt: Number.isFinite(previous.modifiedAt) ? previous.modifiedAt : now,
+            savedAt: now,
+        };
         await Promise.all([
             database.ref('calendar').set(calendarState),
             database.ref('goals').set(goalsState),
+            database.ref('meta').set(meta),
         ]);
+        Calendar.setSyncMeta(meta);
         Calendar.markFirebaseSynced(revision);
     }
 
     async function importState() {
         const { database } = await ensure();
         await requireUser();
-        const [calendarSnapshot, goalsSnapshot] = await Promise.all([
+        const [calendarSnapshot, goalsSnapshot, metaSnapshot] = await Promise.all([
             database.ref('calendar').once('value'),
             database.ref('goals').once('value'),
+            database.ref('meta').once('value'),
         ]);
         const incoming = calendarSnapshot.val();
         if (!incoming || incoming.version !== Calendar.VERSION)
@@ -162,8 +174,68 @@ Calendar.firebase = (() => {
         if (normalizedGoals) Goals.replaceState(normalizedGoals);
         const revision = Calendar.getSaveRevision();
         if (normalizedGoals || Goals.isEmpty()) Calendar.markFirebaseSynced(revision);
+        // Importing counts as "saved": snapshot the remote modification time so
+        // the next startup check sees both sides as in sync.
+        const remoteMeta = metaSnapshot.val() || {};
+        Calendar.setSyncMeta({
+            modifiedAt: Number.isFinite(remoteMeta.modifiedAt) ? remoteMeta.modifiedAt : Date.now(),
+            savedAt: Date.now(),
+        });
         Calendar.render.render();
         GoalsUI.render();
+    }
+
+    function formatStamp(value) {
+        if (!Number.isFinite(value)) return 'never';
+        try {
+            return new Date(value).toLocaleString();
+        } catch (error) {
+            return 'unknown';
+        }
+    }
+
+    // Runs once after the cached connection is restored on page load.
+    // Compares the combined calendar+goals package against Firebase and asks
+    // whether to import newer remote data or export unsaved local changes.
+    async function startupCheck() {
+        const { database } = await ensure();
+        const user = await waitForAuthState(auth);
+        if (!user) return;
+
+        const snapshot = await database.ref('meta').once('value');
+        const remote = snapshot.val() || {};
+        const local = Calendar.getSyncMeta();
+
+        const localModified = Number.isFinite(local.modifiedAt) ? local.modifiedAt : null;
+        const localSaved = Number.isFinite(local.savedAt) ? local.savedAt : null;
+        const remoteModified = Number.isFinite(remote.modifiedAt) ? remote.modifiedAt : null;
+        const remoteSaved = Number.isFinite(remote.savedAt) ? remote.savedAt : null;
+
+        const summary =
+            `Local    — modified: ${formatStamp(localModified)} · saved: ${formatStamp(localSaved)}\n` +
+            `Firebase — modified: ${formatStamp(remoteModified)} · saved: ${formatStamp(remoteSaved)}`;
+
+        const remoteNewer = remoteModified !== null
+            && (localModified === null || remoteModified > localModified);
+        const localUnsaved = Calendar.hasUnsyncedChanges();
+
+        if (remoteNewer) {
+            const warning = localUnsaved
+                ? '\n\nWarning: this discards unsaved local changes.'
+                : '';
+            const importNow = window.confirm(
+                `${summary}\n\nFirebase has newer changes. Import them now?${warning}`
+            );
+            if (importNow) await importState();
+            return;
+        }
+
+        if (localUnsaved) {
+            const exportNow = window.confirm(
+                `${summary}\n\nYou have unsaved local changes. Export them to Firebase now?`
+            );
+            if (exportNow) await exportState();
+        }
     }
 
     async function disconnect() {
@@ -177,5 +249,5 @@ Calendar.firebase = (() => {
         await discardApp();
     }
 
-    return { connect, restoreConnection, exportState, importState, disconnect };
+    return { connect, restoreConnection, exportState, importState, startupCheck, disconnect };
 })();

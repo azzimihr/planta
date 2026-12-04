@@ -232,8 +232,9 @@ document.addEventListener('DOMContentLoaded', () => {
             'add y<DDMM>   <range> <location> <name> [color]',
             'add m<day>    <range> <location> <name> [color]',
             '',
-            '  time: hour [1-12 | a|b|c] [.MM] [a|p]?',
-            '  without a/p, 7..c are AM, 1..6 are PM.',
+            '  time: hour [1-12 | a-f] [.MM] [a|p]?',
+            '  without a/p, 7..c are AM, 1..6 are PM, d/e/f are 13/14/15.',
+            '  range: <start>-<end> or <start>+<duration>, e.g. 1.35+6.5.',
             '  yDDMM repeats yearly; Feb 29 occurs on Feb 28 in non-leap years.',
             '  m<day> repeats monthly; days beyond a month fall on its last day.',
             '',
@@ -300,8 +301,10 @@ document.addEventListener('DOMContentLoaded', () => {
             '',
             '  override a templated event duration or time range on one date.',
             '  duration uses time notation (e.g. 0.4); range retimes it (e.g. 3-3.4).',
+            '  range also accepts start+duration (e.g. 3+0.4).',
             '  examples: length 1410 ev7 0.4',
             '            length 1410 ev7 3-3.4',
+            '            length 1410 ev7 3+0.4',
         ].join('\n'),
 
         color: [

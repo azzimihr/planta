@@ -1,21 +1,21 @@
 /* --- Console Component --- */
 :root {
     /* Console color knobs */
-    --console-bg: rgba(38, 67, 18, 0.92);
+    --console-bg: rgba(38, 67, 18, 0.79);
     --console-border: #88ff00c1;
     --console-text: #ffffff;
     --console-prompt: #88ff00c1;
     --console-input: #dbff3a;
     --console-error: #dbff3a;
     --console-font: 'Share Tech Mono', monospace;
-    --console-blur: 14px;
+    --console-blur: 22px;
 
     /* Window dimensions */
     --console-width: 640px;
     --console-height: 420px;
 
     /* Titlebar knobs */
-    --console-titlebar-bg: rgba(0, 0, 0, 0.35);
+    --console-titlebar-bg: #1b260d;
     --console-titlebar-text: #88ff00c1;
 }
 
@@ -89,6 +89,23 @@ dev-console.open {
     transform: scale(1) translateY(0);
     pointer-events: auto;
 }
+
+/* Double-click the titlebar to fill the screen (double-click again to restore) */
+dev-console.console-maximized {
+    inset: 0;
+    width: auto;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+dev-console.console-maximized .console-resize {
+    display: none;
+}
+
+/* Transparency is global (see --console-bg); the mobile rule further down
+   keeps an opaque fill for performance. */
 
 /* --- Titlebar (drag handle) --- */
 .console-titlebar {
@@ -232,6 +249,14 @@ dev-console.open {
         background: #264312;
         backdrop-filter: blur(min(var(--console-blur), 4px));
         -webkit-backdrop-filter: blur(min(var(--console-blur), 4px));
+        /* No open/close animation on phones — show/hide instantly. */
+        transition: none;
+    }
+
+    /* The calendar's inline input row has history buttons; give the regular
+       console row the same floor so both are the same height on phones. */
+    .console-input-row {
+        min-height: 2.9rem;
     }
 
     .mobile-console-history-button {

@@ -74,7 +74,7 @@ Calendar.cmd = (() => {
         let start;
         let duration;
         let hasRange = false;
-        if (timeArg.includes('-')) {
+        if (timeArg.includes('-') || timeArg.includes('+')) {
             const [rangeStart, rangeEnd] = parseRange(timeArg);
             start = rangeStart;
             duration = rangeEnd - rangeStart;
@@ -348,15 +348,23 @@ Calendar.cmd = (() => {
         if (!eventOccursOnDate(ev, date))
             throw new Error(`event does not occur on ${date}: ${eventName}`);
 
+        const existing = state.lengthOverrides?.[date]?.[ev.id];
         let override;
-        if (lengthArg.includes('-')) {
+        if (lengthArg.includes('-') || lengthArg.includes('+')) {
             const [start, end] = parseRange(lengthArg);
             override = { start, end };
         } else {
             const duration = parseDuration(lengthArg);
-            if (ev.start + duration > 24 * 60)
+            // A duration extends the occurrence from its current start, which may
+            // already have been moved by a range override on this date.
+            const start = existing && Number.isFinite(existing.start)
+                ? existing.start
+                : ev.start;
+            if (start + duration > 24 * 60)
                 throw new ParseError(`event exceeds midnight: '${lengthArg}'`);
-            override = duration;
+            override = start === ev.start
+                ? duration
+                : { start, end: start + duration };
         }
         if (!state.lengthOverrides) state.lengthOverrides = {};
         if (!state.lengthOverrides[date]) state.lengthOverrides[date] = {};

@@ -31,7 +31,6 @@
     inset: 0;
     z-index: 6;
     display: flex;
-    will-change: opacity;
     align-items: stretch;
     justify-content: center;
     padding: 2rem 2.5rem;
@@ -408,7 +407,6 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     font-family: var(--cal-font);
     cursor: default;
     transition: transform 0.15s ease, opacity 0.15s, filter 0.15s;
-    will-change: transform;
     container-type: inline-size;
     overflow: visible; /* Allow tooltip to spill out */
 }

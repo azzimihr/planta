@@ -1,6 +1,13 @@
 :root {
     --goal-list-width: clamp(150px, 16vw, 270px);
     --goal-list-height: clamp(165px, 40vh, 400px);
+
+    /* Goals notebook background — tweak these to change the paper look. */
+    --goals-paper-color: #fcfcfa;
+    --goals-grid-size: 32px;
+    --goals-grid-line-width: 1px;
+    --goals-grid-line-color: rgba(70, 80, 95, 0.14);
+    --goals-vignette-color: rgba(25, 30, 45, 0.45);
 }
 
 .goals-view {
@@ -11,6 +18,35 @@
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.45s ease;
+    background-color: var(--goals-paper-color);
+    background-image:
+        repeating-linear-gradient(
+            to right,
+            var(--goals-grid-line-color) 0,
+            var(--goals-grid-line-color) var(--goals-grid-line-width),
+            transparent var(--goals-grid-line-width),
+            transparent var(--goals-grid-size)
+        ),
+        repeating-linear-gradient(
+            to bottom,
+            var(--goals-grid-line-color) 0,
+            var(--goals-grid-line-color) var(--goals-grid-line-width),
+            transparent var(--goals-grid-line-width),
+            transparent var(--goals-grid-size)
+        );
+}
+
+.goals-view::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    background: radial-gradient(
+        ellipse at center,
+        transparent 40%,
+        var(--goals-vignette-color) 100%
+    );
 }
 
 body.view-goals .mind-space {
@@ -41,9 +77,9 @@ body.view-goals .goals-view {
     position: absolute;
     top: 22px;
     z-index: 2;
-    border: 1px solid rgba(255,255,255,0.42);
-    color: var(--text-main);
-    background: rgba(15,18,28,0.28);
+    border: 1px solid rgba(0,0,0,0.28);
+    color: #222;
+    background: rgba(255,255,255,0.62);
     cursor: pointer;
     transition:
         color 180ms ease,
@@ -79,9 +115,9 @@ body.view-goals .goals-view {
 
 .goals-top-button:hover,
 .goals-archive-open:hover {
-    color: #fff;
-    background: rgba(255,255,255,0.16);
-    border-color: #fff;
+    color: #000;
+    background: rgba(0,0,0,0.06);
+    border-color: #000;
 }
 
 .goals-screen-title {
@@ -90,7 +126,7 @@ body.view-goals .goals-view {
     top: 24px;
     left: 50%;
     transform: translateX(-50%);
-    color: rgb(255, 255, 255);
+    color: rgba(25, 30, 40, 0.72);
     font: 1rem var(--font-mono);
     letter-spacing: 0.22em;
     text-transform: uppercase;
@@ -151,9 +187,9 @@ body.view-goals .goals-view {
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    border: 1px solid rgba(255,255,255,0.46);
+    border: 1px solid rgba(0,0,0,0.18);
     border-radius: 14px;
-    background: rgba(235,235,235,0.32);
+    background: rgba(233,235,240,0.55);
     color: var(--goal-text-color);
 }
 
@@ -567,7 +603,7 @@ body.view-goals .goals-view {
         inset: auto;
         min-height: 100vh;
         grid-template-columns: var(--goal-list-width);
-        grid-template-rows: repeat(4, var(--goal-list-height)) minmax(400px, 65vh);
+        grid-template-rows: minmax(400px, 65vh) repeat(4, var(--goal-list-height));
         justify-content: center;
         align-content: start;
         gap: 14px;
@@ -581,6 +617,7 @@ body.view-goals .goals-view {
     .goal-archive-meta { flex-direction: column; gap: 2px; }
     .goal-archive-meta time { text-align: left; }
     .goal-ledger {
+        order: -1;
         grid-column: auto;
         width: var(--goal-list-width);
         height: min(65vh, 580px);

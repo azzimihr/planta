@@ -121,7 +121,13 @@
         setFirebaseConnected(false);
         connectButton.disabled = true;
         Calendar.firebase.restoreConnection()
-            .then(setFirebaseConnected)
+            .then(connected => {
+                setFirebaseConnected(connected);
+                if (!connected) return;
+                return Calendar.firebase.startupCheck().catch(error => {
+                    window.devConsole.print(error.message || String(error), 'error');
+                });
+            })
             .catch(error => {
                 window.devConsole.print(error.message || String(error), 'error');
             })

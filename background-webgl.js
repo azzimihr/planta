@@ -32,7 +32,6 @@
         uniform vec2 u_pointer;
         uniform vec2 u_shapeOffsets[3];
         uniform vec3 u_shapeRotations;
-        uniform float u_showShapes;
         uniform float u_featherWidth;
         uniform vec4 u_base;
         uniform vec4 u_light;
@@ -128,37 +127,34 @@
             );
             vec3 color = mix(u_base.rgb, u_light.rgb, gradient);
             vec4 shapes = vec4(0.0);
+            float t = u_time;
+            float shift1 = u_shapeRotations.x + t * 4.0 * 0.01745329252;
+            float shift2 = u_shapeRotations.y + t * 8.0 * 0.01745329252;
+            float shift3 = u_shapeRotations.z + t * 12.0 * 0.01745329252;
 
-            if (u_showShapes > 0.5) {
-                float t = u_time;
-                float shift1 = u_shapeRotations.x + t * 4.0 * 0.01745329252;
-                float shift2 = u_shapeRotations.y + t * 8.0 * 0.01745329252;
-                float shift3 = u_shapeRotations.z + t * 12.0 * 0.01745329252;
+            float shape1 = shapeCoverage(
+                point, vec2(u_resolution.x * 0.2, u_resolution.y * 0.1) +
+                    u_pointer * 25.0 + u_shapeOffsets[0],
+                vec2(u_resolution.x * 0.6, u_resolution.y * 0.4),
+                shift1, 1.0
+            );
+            shapes = compositeNormal(shapes, u_shape1, shape1);
 
-                float shape1 = shapeCoverage(
-                    point, vec2(u_resolution.x * 0.2, u_resolution.y * 0.1) +
-                        u_pointer * 25.0 + u_shapeOffsets[0],
-                    vec2(u_resolution.x * 0.6, u_resolution.y * 0.4),
-                    shift1, 1.0
-                );
-                shapes = compositeNormal(shapes, u_shape1, shape1);
+            float shape2 = shapeCoverage(
+                point, vec2(u_resolution.x * 0.85, u_resolution.y * 0.9) +
+                    u_pointer * 50.0 + u_shapeOffsets[1],
+                vec2(u_resolution.x * 0.5, u_resolution.y * 0.6),
+                shift2, 2.0
+            );
+            shapes = compositeOverlay(shapes, u_shape2, shape2);
 
-                float shape2 = shapeCoverage(
-                    point, vec2(u_resolution.x * 0.85, u_resolution.y * 0.9) +
-                        u_pointer * 50.0 + u_shapeOffsets[1],
-                    vec2(u_resolution.x * 0.5, u_resolution.y * 0.6),
-                    shift2, 2.0
-                );
-                shapes = compositeOverlay(shapes, u_shape2, shape2);
-
-                float shape3 = shapeCoverage(
-                    point, vec2(u_resolution.x * 0.45, u_resolution.y * 0.55) +
-                        u_pointer * 75.0 + u_shapeOffsets[2],
-                    vec2(u_resolution.x * 0.3, u_resolution.y * 0.3),
-                    shift3, 3.0
-                );
-                shapes = compositeNormal(shapes, u_shape3, shape3);
-            }
+            float shape3 = shapeCoverage(
+                point, vec2(u_resolution.x * 0.45, u_resolution.y * 0.55) +
+                    u_pointer * 75.0 + u_shapeOffsets[2],
+                vec2(u_resolution.x * 0.3, u_resolution.y * 0.3),
+                shift3, 3.0
+            );
+            shapes = compositeNormal(shapes, u_shape3, shape3);
             color = mix(color, shapes.rgb, shapes.a);
 
             float vignette = clamp(
@@ -229,7 +225,6 @@
         pointer: uniform('u_pointer'),
         shapeOffsets: uniform('u_shapeOffsets[0]'),
         shapeRotations: uniform('u_shapeRotations'),
-        showShapes: uniform('u_showShapes'),
         featherWidth: uniform('u_featherWidth'),
         base: uniform('u_base'),
         light: uniform('u_light'),
@@ -291,6 +286,23 @@
         timeRandom(salt) * Math.PI * 2
     ));
     const noShapeRotations = new Float32Array(3);
+
+    // Palette uniforms change only when the view changes (CSS transitions run for
+    // < 1s). Cache them and resample at a low rate during that window instead of
+    // forcing a style recalculation on every frame.
+    const PALETTE_REFRESH_INTERVAL_MS = 100;
+    const PALETTE_SAMPLE_DURATION_MS = 900;
+    const palette = {
+        base: null,
+        light: null,
+        shapes: [null, null, null],
+        featherWidth: HOME_SHAPE_FEATHER_WIDTH,
+    };
+    let paletteDirty = true;
+    let paletteSamplingUntil = 0;
+    let paletteNextRefreshAt = 0;
+    let paletteView = null;
+
     let pointerX = 0;
     let pointerY = 0;
     let targetX = 0;
@@ -319,10 +331,7 @@
         gl.viewport(0, 0, canvas.width, canvas.height);
     }
 
-    function draw(timestamp) {
-        const width = document.documentElement.clientWidth;
-        const height = document.documentElement.clientHeight;
-        const pixelRatio = canvas.width / Math.max(width, 1);
+    function refreshPalette(now) {
         const isCalendar = document.body.classList.contains('view-calendar');
         const calendarOpacity = calendarViewElement
             ? Number.parseFloat(getComputedStyle(calendarViewElement).opacity)
@@ -330,8 +339,56 @@
         const featherProgress = Number.isFinite(calendarOpacity)
             ? Math.min(1, Math.max(0, calendarOpacity))
             : Number(isCalendar);
-        const featherWidth = HOME_SHAPE_FEATHER_WIDTH +
+        palette.featherWidth = HOME_SHAPE_FEATHER_WIDTH +
             (CALENDAR_SHAPE_FEATHER_WIDTH - HOME_SHAPE_FEATHER_WIDTH) * featherProgress;
+
+        if (mobileViewport.matches) {
+            const rootStyle = getComputedStyle(document.documentElement);
+            const sceneStyle = isCalendar ? getComputedStyle(document.body) : rootStyle;
+            const base = isCalendar ? '--cal-bg-navy' : '--bg-navy';
+            const light = isCalendar ? '--cal-bg-navy-light' : '--bg-navy-light';
+            const shapePrefix = isCalendar ? '--cal-shape-' : '--shape-';
+            palette.base = parseColor(sceneStyle.getPropertyValue(base));
+            palette.light = parseColor(
+                (isCalendar ? rootStyle : sceneStyle).getPropertyValue(light)
+            );
+            palette.shapes = [1, 2, 3].map(index => parseColor(
+                rootStyle.getPropertyValue(`${shapePrefix}${index}-color`)
+            ));
+        } else {
+            const bodyStyle = getComputedStyle(document.body);
+            palette.base = parseColor(bodyStyle.getPropertyValue('--bg-navy'));
+            palette.light = parseColor(bodyStyle.getPropertyValue('--bg-navy-light'));
+            palette.shapes = [0, 1, 2].map(index => {
+                const element = shapeElements[index];
+                return element
+                    ? parseColor(getComputedStyle(element).backgroundColor)
+                    : [0, 0, 0, 0];
+            });
+        }
+
+        paletteView = isCalendar ? 'calendar'
+            : document.body.classList.contains('view-home') ? 'home'
+            : 'goals';
+        paletteDirty = false;
+        paletteNextRefreshAt = now + PALETTE_REFRESH_INTERVAL_MS;
+    }
+
+    function markPaletteDirty() {
+        paletteDirty = true;
+        paletteNextRefreshAt = 0;
+        paletteSamplingUntil = performance.now() + PALETTE_SAMPLE_DURATION_MS;
+    }
+
+    function draw(timestamp) {
+        const width = document.documentElement.clientWidth;
+        const height = document.documentElement.clientHeight;
+        const pixelRatio = canvas.width / Math.max(width, 1);
+        const now = typeof timestamp === 'number' ? timestamp : performance.now();
+
+        if (paletteDirty || now < paletteSamplingUntil) {
+            if (paletteDirty || now >= paletteNextRefreshAt) refreshPalette(now);
+        }
 
         pointerX += (targetX - pointerX) * 0.05;
         pointerY += (targetY - pointerY) * 0.05;
@@ -348,35 +405,13 @@
             mobileViewport.matches ? mobileShapeOffsets : noShapeOffsets);
         gl.uniform3fv(uniforms.shapeRotations,
             mobileViewport.matches ? mobileShapeRotations : noShapeRotations);
-        gl.uniform1f(uniforms.showShapes, 1);
         gl.uniform1f(uniforms.featherWidth,
-            MANUAL_FEATHER_ENABLED ? featherWidth : 0.0);
-
-        if (mobileViewport.matches) {
-            const rootStyle = getComputedStyle(document.documentElement);
-            const sceneStyle = isCalendar ? getComputedStyle(document.body) : rootStyle;
-            const base = isCalendar ? '--cal-bg-navy' : '--bg-navy';
-            const light = isCalendar ? '--cal-bg-navy-light' : '--bg-navy-light';
-            const shapePrefix = isCalendar ? '--cal-shape-' : '--shape-';
-            gl.uniform4fv(uniforms.base, parseColor(sceneStyle.getPropertyValue(base)));
-            gl.uniform4fv(uniforms.light, parseColor(
-                (isCalendar ? rootStyle : sceneStyle).getPropertyValue(light)
-            ));
-            [uniforms.shape1, uniforms.shape2, uniforms.shape3].forEach((location, index) => {
-                gl.uniform4fv(location, parseColor(
-                    rootStyle.getPropertyValue(`${shapePrefix}${index + 1}-color`)
-                ));
-            });
-        } else {
-            const bodyStyle = getComputedStyle(document.body);
-            gl.uniform4fv(uniforms.base, parseColor(bodyStyle.getPropertyValue('--bg-navy')));
-            gl.uniform4fv(uniforms.light, parseColor(bodyStyle.getPropertyValue('--bg-navy-light')));
-            shapeElements.forEach((element, index) => {
-                const color = parseColor(getComputedStyle(element).backgroundColor);
-                const location = [uniforms.shape1, uniforms.shape2, uniforms.shape3][index];
-                gl.uniform4fv(location, color);
-            });
-        }
+            MANUAL_FEATHER_ENABLED ? palette.featherWidth : 0.0);
+        gl.uniform4fv(uniforms.base, palette.base);
+        gl.uniform4fv(uniforms.light, palette.light);
+        gl.uniform4fv(uniforms.shape1, palette.shapes[0]);
+        gl.uniform4fv(uniforms.shape2, palette.shapes[1]);
+        gl.uniform4fv(uniforms.shape3, palette.shapes[2]);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
@@ -470,9 +505,22 @@
         reconcileView(true);
     });
     document.addEventListener('visibilitychange', reconcileView);
-    new MutationObserver(reconcileView).observe(document.body, {
+    new MutationObserver(() => {
+        const view = document.body.classList.contains('view-calendar') ? 'calendar'
+            : document.body.classList.contains('view-home') ? 'home'
+            : 'goals';
+        if (view !== paletteView) {
+            paletteView = view;
+            markPaletteDirty();
+        }
+        reconcileView();
+    }).observe(document.body, {
         attributes: true,
         attributeFilter: ['class'],
+    });
+    mobileViewport.addEventListener('change', () => {
+        markPaletteDirty();
+        reconcileView(true);
     });
 
     document.body.classList.add('has-webgl-background');
