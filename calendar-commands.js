@@ -326,6 +326,7 @@ Calendar.cmd = (() => {
                 ev.location = state.templates[name].location;
                 ev.color = state.templates[name].color;
                 ev.duration = ev.duration ?? state.templates[name].duration;
+                if (state.templates[name].dnb === true) ev.dnb = true;
                 if (Number.isFinite(ev.duration)) ev.end = ev.start + ev.duration;
                 delete ev.template;
             }
@@ -370,6 +371,28 @@ Calendar.cmd = (() => {
         if (!state.lengthOverrides[date]) state.lengthOverrides[date] = {};
         state.lengthOverrides[date][ev.id] = override;
         save(); rerender();
+    }
+
+    function toggleTemplateDnb(args) {
+        if (args.length !== 1) throw new ParseError(`usage: dnb <template>`);
+        const [name] = args;
+        const state = getState();
+        const t = state.templates[name];
+        if (!t) throw new Error(`template not found: ${name}`);
+        t.dnb = t.dnb !== true;
+        save(); rerender();
+        window.devConsole.print(`dnb ${t.dnb ? 'enabled' : 'disabled'}: ${name}`);
+    }
+
+    function toggleEventDnb(args) {
+        if (args.length !== 1) throw new ParseError(`usage: dnbe <event>`);
+        const [name] = args;
+        const ev = findEvent(name);
+        if (!ev) throw new Error(`event not found: ${name}`);
+        if (ev.template) throw new Error(`event is templated: ${name}`);
+        ev.dnb = ev.dnb !== true;
+        save(); rerender();
+        window.devConsole.print(`dnb ${ev.dnb ? 'enabled' : 'disabled'}: ${name}`);
     }
 
     function setEventColor(args) {
@@ -634,40 +657,57 @@ Calendar.cmd = (() => {
         let anyChange = false;
 
         for (const dStr of dates) {
-            if (!state.overrides[dStr]) {
-                // If they specified events, report they weren't overridden
-                if (evNames.length > 0) {
-                    for (const name of evNames) {
-                        dc.print(`info: ${name} was not overridden on ${dStr}`);
-                    }
+            const dateOverrides = state.overrides?.[dStr];
+            const dateLengths = state.lengthOverrides?.[dStr];
+
+            if (evNames.length === 0) {
+                let cleared = false;
+                if (dateOverrides) {
+                    delete state.overrides[dStr];
+                    cleared = true;
+                }
+                if (dateLengths) {
+                    delete state.lengthOverrides[dStr];
+                    cleared = true;
+                }
+                if (cleared) {
+                    dc.print(`restored: all overrides cleared for ${dStr}`);
+                    anyChange = true;
                 }
                 continue;
             }
-            
-            if (evNames.length === 0) {
+
+            for (const name of evNames) {
+                const ev = findEvent(name);
+                if (!ev) {
+                    dc.print(`info: event '${name}' not found`);
+                    continue;
+                }
+
+                let restored = false;
+                const idx = dateOverrides ? dateOverrides.indexOf(ev.id) : -1;
+                if (idx !== -1) {
+                    dateOverrides.splice(idx, 1);
+                    restored = true;
+                }
+                if (dateLengths && Object.prototype.hasOwnProperty.call(dateLengths, ev.id)) {
+                    delete dateLengths[ev.id];
+                    restored = true;
+                }
+
+                if (restored) {
+                    dc.print(`restored: ${name} on ${dStr}`);
+                    anyChange = true;
+                } else {
+                    dc.print(`info: ${name} was not overridden on ${dStr}`);
+                }
+            }
+
+            if (dateOverrides && dateOverrides.length === 0) {
                 delete state.overrides[dStr];
-                dc.print(`restored: all overrides cleared for ${dStr}`);
-                anyChange = true;
-            } else {
-                for (const name of evNames) {
-                    const ev = findEvent(name);
-                    if (!ev) {
-                        dc.print(`info: event '${name}' not found`);
-                        continue;
-                    }
-                    
-                    const idx = state.overrides[dStr].indexOf(ev.id);
-                    if (idx === -1) {
-                        dc.print(`info: ${name} was not overridden on ${dStr}`);
-                    } else {
-                        state.overrides[dStr].splice(idx, 1);
-                        dc.print(`restored: ${name} on ${dStr}`);
-                        anyChange = true;
-                    }
-                }
-                if (state.overrides[dStr].length === 0) {
-                    delete state.overrides[dStr];
-                }
+            }
+            if (dateLengths && Object.keys(dateLengths).length === 0) {
+                delete state.lengthOverrides[dStr];
             }
         }
         
@@ -699,6 +739,7 @@ Calendar.cmd = (() => {
         addOverride, restoreOverride,
         setLength,
         setEventColor,
+        toggleTemplateDnb, toggleEventDnb,
         dumpAll
     };
 })();

@@ -88,14 +88,20 @@
         <div class="cal-panel">
             <aside class="cal-side">
                 <button class="cal-side-btn cal-side-btn-home" id="cal-back">home  </button>
-                <button class="cal-side-btn" id="cal-today">today</button>
-                <button class="cal-side-btn" id="cal-export">export</button>
-                <button class="cal-side-btn" id="cal-import">import</button>
-                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-connect">connect</button>
-                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-export" hidden>fb export</button>
-                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-import" hidden>fb import</button>
-                <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-disconnect" hidden>disconnect</button>
-                <button class="cal-side-btn cal-side-btn-danger" id="cal-dump">dump</button>
+                <button class="cal-side-btn cal-side-toggle" id="cal-side-toggle"
+                        type="button" aria-expanded="false" aria-controls="cal-side-menu">
+                    menu <span class="cal-side-toggle-arrow" aria-hidden="true">▾</span>
+                </button>
+                <div class="cal-side-menu" id="cal-side-menu">
+                    <button class="cal-side-btn" id="cal-today">today</button>
+                    <button class="cal-side-btn" id="cal-export">export</button>
+                    <button class="cal-side-btn" id="cal-import">import</button>
+                    <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-connect">connect</button>
+                    <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-export" hidden>fb export</button>
+                    <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-import" hidden>fb import</button>
+                    <button class="cal-side-btn cal-side-btn-firebase" id="cal-firebase-disconnect" hidden>disconnect</button>
+                    <button class="cal-side-btn cal-side-btn-danger" id="cal-dump">dump</button>
+                </div>
                 <div class="cal-side-spacer"></div>
                 <div class="cal-side-legend" id="cal-legend"></div>
             </aside>

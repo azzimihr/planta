@@ -167,11 +167,15 @@ Calendar.render = (() => {
                 const durationPx = Math.max(0, ev.end - ev.start) * (hourPx / 60);
                 const leaveBy = ev.start - ev.travel;
                 const bodyHeight = height - travelPx;
-                const isShort = height < 36;
+                // Classify by the event's own body, not the travel band above it.
+                // Otherwise a short event with a long leave-by is treated as tall
+                // and its content (time, alarm) gets clipped.
+                const isShort = bodyHeight < 36;
                 const tooltipTop = travelPx + Math.max(bodyHeight, isShort ? 22 : 0);
                 const color = effectiveColor(ev) || 'var(--cal-accent)';
                 const eventClasses = ['cal-event'];
                 if (ev.isOverlapping) eventClasses.push('is-overlapping');
+                if (ev.dnb === true) eventClasses.push('is-dnb');
                 if (isShort) eventClasses.push('is-short');
                 if (bodyHeight < 42) eventClasses.push('is-stacked-time-too-short');
                 const cls = eventClasses.join(' ');
@@ -256,6 +260,7 @@ Calendar.render = (() => {
                 resolved.location = template.location;
                 resolved.color = template.color;
                 resolved.end = ev.start + (ev.duration ?? template.duration);
+                if (template.dnb === true) resolved.dnb = true;
             }
             const lengthOverride = lengthOverrides[ev.id];
             if (typeof lengthOverride === 'number') {

@@ -30,6 +30,9 @@
         uniform float u_pixelRatio;
         uniform float u_time;
         uniform vec2 u_pointer;
+        uniform vec2 u_mouse;
+        uniform float u_glow;
+        uniform vec3 u_glowColor;
         uniform vec2 u_shapeOffsets[3];
         uniform vec3 u_shapeRotations;
         uniform float u_featherWidth;
@@ -121,8 +124,17 @@
         void main() {
             vec2 point = vec2(gl_FragCoord.x / u_pixelRatio,
                              u_resolution.y - gl_FragCoord.y / u_pixelRatio);
+
+            // Rotate the linear gradient clockwise. -PI/4 keeps the original
+            // 225deg orientation at t=0 (and on mobile, where u_time is frozen).
+            float angle = -0.7853981634 + u_time * 0.3;
+            float cosA = cos(angle);
+            float sinA = sin(angle);
+            vec2 dir = vec2(cosA, -sinA); // y-up space; clockwise on screen
+            vec2 centered = point - u_resolution * 0.5;
+            float lineLength = abs(u_resolution.x * cosA) + abs(u_resolution.y * sinA);
             float gradient = clamp(
-                (point.x + point.y) / (u_resolution.x + u_resolution.y),
+                0.5 + dot(centered, dir) / max(lineLength, 1.0),
                 0.0, 1.0
             );
             vec3 color = mix(u_base.rgb, u_light.rgb, gradient);
@@ -155,6 +167,17 @@
                 shift3, 3.0
             );
             shapes = compositeNormal(shapes, u_shape3, shape3);
+
+            // Soft radial glow that follows the pointer. Applied before the
+            // shapes are composited, so the shapes render on top of it. Lives
+            // behind the UI and only renders on home/calendar. u_glow is 0 on
+            // touch devices.
+            vec2 glowCenter = u_resolution * 0.5 + u_mouse * u_resolution * 0.5;
+            float glowRadius = min(u_resolution.x, u_resolution.y) * 1.0;
+            float glow = 1.0 - smoothstep(0.0, glowRadius, length(point - glowCenter));
+            glow *= glow;
+            color = mix(color, u_glowColor, glow * 0.18 * u_glow);
+
             color = mix(color, shapes.rgb, shapes.a);
 
             float vignette = clamp(
@@ -223,6 +246,9 @@
         pixelRatio: uniform('u_pixelRatio'),
         time: uniform('u_time'),
         pointer: uniform('u_pointer'),
+        mouse: uniform('u_mouse'),
+        glow: uniform('u_glow'),
+        glowColor: uniform('u_glowColor'),
         shapeOffsets: uniform('u_shapeOffsets[0]'),
         shapeRotations: uniform('u_shapeRotations'),
         featherWidth: uniform('u_featherWidth'),
@@ -266,7 +292,7 @@
     const STATIC_MOBILE_BACKGROUND = true;
     const MANUAL_FEATHER_ENABLED = true;
     const HOME_SHAPE_FEATHER_WIDTH = 15.0;
-    const CALENDAR_SHAPE_FEATHER_WIDTH = 40.0;
+    const CALENDAR_SHAPE_FEATHER_WIDTH = 60.0;
     const VIEW_TRANSITION_DURATION_MS = 450;
     const TARGET_FPS = 24;
     const calendarViewElement = document.querySelector('.calendar-view');
@@ -288,15 +314,17 @@
     const noShapeRotations = new Float32Array(3);
 
     // Palette uniforms change only when the view changes (CSS transitions run for
-    // < 1s). Cache them and resample at a low rate during that window instead of
-    // forcing a style recalculation on every frame.
-    const PALETTE_REFRESH_INTERVAL_MS = 100;
+    // < 1s). Resample on every drawn frame during that window so the color
+    // crossfade animates at the same frame rate as the shapes instead of
+    // stepping at a lower rate.
+    const PALETTE_REFRESH_INTERVAL_MS = 0;
     const PALETTE_SAMPLE_DURATION_MS = 900;
     const palette = {
         base: null,
         light: null,
         shapes: [null, null, null],
         featherWidth: HOME_SHAPE_FEATHER_WIDTH,
+        glowColor: [0.5, 0.5, 0.5],
     };
     let paletteDirty = true;
     let paletteSamplingUntil = 0;
@@ -367,6 +395,18 @@
             });
         }
 
+        // Glow takes the brightest of the scene's two background colors, lifted
+        // toward white, so it matches whatever palette the current view uses
+        // (home is purple, calendar is blue) instead of always being blue.
+        const glowBase = [0, 1, 2].map(index => Math.max(
+            palette.base[index], palette.light[index]
+        ));
+        palette.glowColor = [
+            Math.min(1, glowBase[0] * 1.0 + 0.2),
+            Math.min(1, glowBase[1] * 0.5 + 0.2),
+            Math.min(1, glowBase[2] * 0.5 + 0.5),
+        ];
+
         paletteView = isCalendar ? 'calendar'
             : document.body.classList.contains('view-home') ? 'home'
             : 'goals';
@@ -401,6 +441,11 @@
         gl.uniform2f(uniforms.pointer,
             mobileViewport.matches ? 0 : pointerX,
             mobileViewport.matches ? 0 : pointerY);
+        gl.uniform2f(uniforms.mouse,
+            mobileViewport.matches ? 0 : targetX,
+            mobileViewport.matches ? 0 : targetY);
+        gl.uniform1f(uniforms.glow, mobileViewport.matches ? 0.0 : 1.0);
+        gl.uniform3fv(uniforms.glowColor, palette.glowColor);
         gl.uniform2fv(uniforms.shapeOffsets,
             mobileViewport.matches ? mobileShapeOffsets : noShapeOffsets);
         gl.uniform3fv(uniforms.shapeRotations,

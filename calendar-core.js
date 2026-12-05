@@ -442,6 +442,7 @@ const Calendar = (() => {
             if (!Array.isArray(template.items)) template.items = [];
             if (!Object.prototype.hasOwnProperty.call(template, 'color')) template.color = null;
             if (!Object.prototype.hasOwnProperty.call(template, 'duration')) template.duration = null;
+            template.dnb = template.dnb === true;
         }
         for (const event of [...normalized.weekly, ...normalized.dated]) {
             if (event.days) {

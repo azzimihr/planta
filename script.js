@@ -177,6 +177,8 @@ document.addEventListener('DOMContentLoaded', () => {
     dc.registerCommand('len',      run((...a) => Calendar.cmd.setLength(a)));
     dc.registerCommand('retime',   run((...a) => Calendar.cmd.setLength(a)));
     dc.registerCommand('color',    run((...a) => Calendar.cmd.setEventColor(a)));
+    dc.registerCommand('dnb',      run((...a) => Calendar.cmd.toggleTemplateDnb(a)));
+    dc.registerCommand('dnbe',     run((...a) => Calendar.cmd.toggleEventDnb(a)));
     dc.registerCommand('stop',     run((...a) => Calendar.cmd.stopEvent(a)));
 
     dc.registerCommand('del', run((...a) => Calendar.cmd.deleteTemplate(a)));
@@ -315,6 +317,20 @@ document.addEventListener('DOMContentLoaded', () => {
             '  example: color MRS 7af',
         ].join('\n'),
 
+        dnb: [
+            'dnb <template>',
+            '',
+            '  toggle do-not-disturb for every event using the template.',
+            '  example: dnb temp2',
+        ].join('\n'),
+
+        dnbe: [
+            'dnbe <event>',
+            '',
+            '  toggle do-not-disturb for a single non-templated event.',
+            '  example: dnbe MRS',
+        ].join('\n'),
+
         stop: [
             'stop <event> [DDMMYY]',
             '',
@@ -411,6 +427,7 @@ document.addEventListener('DOMContentLoaded', () => {
             'restore <date|range> [events...]',
             '',
             '  remove overrides for specific dates.',
+            '  clears both disabled-event overrides and length/range overrides.',
             '  <date> can be a single date (231227) or a range (231227-271227).',
             '  if no events are listed, it removes all overrides for that day.',
             '',

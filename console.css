@@ -185,7 +185,7 @@ dev-console.console-maximized .console-resize {
 .console-input-row {
     display: flex;
     align-items: center;
-    padding: 0.55rem 1rem;
+    padding: 0.35rem 0.8rem;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     background: rgba(0, 0, 0, 0.25);
     flex-shrink: 0;
@@ -255,9 +255,6 @@ dev-console.console-maximized .console-resize {
 
     /* The calendar's inline input row has history buttons; give the regular
        console row the same floor so both are the same height on phones. */
-    .console-input-row {
-        min-height: 2.9rem;
-    }
 
     .mobile-console-history-button {
         display: block;

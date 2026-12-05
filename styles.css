@@ -43,11 +43,11 @@
     --font-mono: 'Share Tech Mono', monospace;
 
         /* --- Calendar scene palette (background + shapes when calendar is open) --- */
-    --cal-bg-navy:        #094ece;
-    --cal-bg-navy-light:  #14264a;
+    --cal-bg-navy:        #0020a5;
+    --cal-bg-navy-light:  #000b6e;
     --cal-shape-1-color: #0026ffa8; /* Translucent lime */
     --cal-shape-2-color: #3f2afaa9; /* Translucent purple */
-    --cal-shape-3-color: #0b75ff94;
+    --cal-shape-3-color: #0b58ffaf;
 
     /* --- Goals scene palette (background + shapes when goals are open) --- */
     --goals-bg-navy: #000000;

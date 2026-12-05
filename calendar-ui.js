@@ -133,6 +133,14 @@
             })
             .finally(() => { connectButton.disabled = false; });
 
+        // Block navigation while there are unsaved changes and Firebase is
+        // authenticated. Browsers show their own generic confirmation message.
+        window.addEventListener('beforeunload', (event) => {
+            if (!Calendar.hasUnsyncedChanges() || !Calendar.firebase.isConnected()) return;
+            event.preventDefault();
+            event.returnValue = '';
+        });
+
         connectButton.addEventListener('click', () => {
             connectButton.disabled = true;
             Calendar.firebase.connect()
@@ -189,6 +197,65 @@
 
         render();
         setInterval(renderNowLine, 1000);
+
+        // On mobile, shrink .cal-main so that scrolling to the bottom of the
+        // grid reveals the whole sidebar (home + menu toggle + legend) along
+        // with the grid. Measure from the sidebar's top to the top of
+        // .cal-main, excluding the separator border.
+        const calMain = document.querySelector('.cal-main');
+        const calSide = document.querySelector('.cal-side');
+        function syncSideOffset() {
+            if (!calSide || !calMain) return;
+            // Use the exact measured gap so sidebar + grid add up to exactly
+            // one viewport. Subtracting the border (or rounding up) leaves an
+            // extra pixel of page scroll.
+            const distance = calMain.getBoundingClientRect().top -
+                calSide.getBoundingClientRect().top;
+            document.documentElement.style.setProperty(
+                '--mobile-side-offset',
+                `${Math.max(0, distance)}px`
+            );
+        }
+        if (calSide && calMain) {
+            if ('ResizeObserver' in window) {
+                new ResizeObserver(syncSideOffset).observe(calSide);
+            }
+            window.addEventListener('resize', syncSideOffset);
+            syncSideOffset();
+        }
+
+        // Mobile-only dropdown: collapse the secondary buttons under one toggle.
+        const sideToggle = document.getElementById('cal-side-toggle');
+        const sideMenu = document.getElementById('cal-side-menu');
+        if (sideToggle && sideMenu) {
+            const setMenuOpen = open => {
+                if (open && calSide) {
+                    // Overlay the dropdown just below the toggle, right-aligned.
+                    const sideRect = calSide.getBoundingClientRect();
+                    const toggleRect = sideToggle.getBoundingClientRect();
+                    sideMenu.style.top = `${Math.ceil(
+                        toggleRect.bottom - sideRect.top + 4
+                    )}px`;
+                }
+                sideMenu.classList.toggle('is-open', open);
+                sideToggle.setAttribute('aria-expanded', String(open));
+                syncSideOffset();
+            };
+            sideToggle.addEventListener('click', () => {
+                setMenuOpen(!sideMenu.classList.contains('is-open'));
+            });
+            sideMenu.addEventListener('click', event => {
+                if (event.target.closest('.cal-side-btn')) setMenuOpen(false);
+            });
+            document.addEventListener('pointerdown', event => {
+                if (!sideMenu.classList.contains('is-open')) return;
+                if (sideMenu.contains(event.target) || sideToggle.contains(event.target)) return;
+                setMenuOpen(false);
+            });
+            window.addEventListener('resize', () => {
+                if (sideMenu.classList.contains('is-open')) setMenuOpen(true);
+            });
+        }
 
         let resizeTimer = null;
         const handleViewportResize = () => {
