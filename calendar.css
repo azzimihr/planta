@@ -40,7 +40,7 @@
 
 .cal-panel {
     width: 100%;
-    max-width: 1500px;
+    max-width: 1400px;
     height: 100%;
     display: flex;
     background: var(--cal-panel-bg);
@@ -269,12 +269,6 @@
     position: relative;
 }
 .cal-head.is-today { color: var(--cal-accent); font-weight: 600; }
-.cal-head.is-today::after {
-    content: '';
-    position: absolute;
-    bottom: -1px; left: 0; right: 0; height: 2px;
-    background: var(--cal-accent);
-}
 .cal-head-corner {
     display: grid;
     place-items: center;
@@ -670,6 +664,23 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
 
 .cal-event:hover .cal-event-tooltip {
     display: block;
+}
+
+/* Flip the tooltip above when there is no room below; if neither side fits,
+   keep it inside the event, anchored to the event's bottom edge. */
+.cal-event.is-tooltip-above .cal-event-tooltip {
+    top: auto;
+    bottom: 100%;
+    margin-top: 0;
+    margin-bottom: 2px;
+    border-radius: 4px 4px 0 0;
+}
+
+.cal-event.is-tooltip-inside .cal-event-tooltip {
+    top: auto;
+    bottom: 0;
+    margin-top: 0;
+    border-radius: 4px;
 }
 
 /* --- Current-time line --- */

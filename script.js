@@ -166,6 +166,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    dc.registerCommand('and', () => {});
     dc.registerCommand('distance', run((...a) => Calendar.cmd.addDistance(a)));
     dc.registerCommand('template', run((...a) => Calendar.cmd.addTemplate(a)));
     dc.registerCommand('add',      run((...a) => Calendar.cmd.addEvent(a)));
@@ -176,13 +177,23 @@ document.addEventListener('DOMContentLoaded', () => {
     dc.registerCommand('length',   run((...a) => Calendar.cmd.setLength(a)));
     dc.registerCommand('len',      run((...a) => Calendar.cmd.setLength(a)));
     dc.registerCommand('retime',   run((...a) => Calendar.cmd.setLength(a)));
+    dc.registerCommand('tlen',     run((...a) => Calendar.cmd.setTemplateLength(a)));
+    dc.registerCommand('tlength',  run((...a) => Calendar.cmd.setTemplateLength(a)));
     dc.registerCommand('color',    run((...a) => Calendar.cmd.setEventColor(a)));
+    dc.registerCommand('rgb',      run((...a) => Calendar.cmd.setEventColor(a)));
+    dc.registerCommand('col',      run((...a) => Calendar.cmd.setEventColor(a)));
     dc.registerCommand('dnb',      run((...a) => Calendar.cmd.toggleTemplateDnb(a)));
     dc.registerCommand('dnbe',     run((...a) => Calendar.cmd.toggleEventDnb(a)));
     dc.registerCommand('stop',     run((...a) => Calendar.cmd.stopEvent(a)));
 
-    dc.registerCommand('del', run((...a) => Calendar.cmd.deleteTemplate(a)));
+    dc.registerCommand('del', run((...a) => {
+        Calendar.cmd.deleteTemplate(a);
+        syncPrivilegedCommands();
+    }));
     dc.registerCommand('rm',  run((...a) => Calendar.cmd.deleteEvent(a)));
+    dc.registerCommand('detach', run((...a) => Calendar.cmd.detachEvent(a)));
+    dc.registerCommand('reattach', run((...a) => Calendar.cmd.reattachEvent(a)));
+    dc.registerCommand('retach', run((...a) => Calendar.cmd.reattachEvent(a)));
 
     dc.registerCommand('mv',     run((...a) => Calendar.cmd.renameEvent(a)));
 
@@ -193,8 +204,16 @@ document.addEventListener('DOMContentLoaded', () => {
     dc.registerCommand('view', run((range) => Calendar.cmd.setView(range || '7-19')));
     dc.registerCommand('time', run((range) => Calendar.cmd.setView(range || '7-19')));
 
+    // Bare hour range (e.g. "7-19") is an implicit "view 7-19".
+    dc.fallbackCommand = (name, args) => {
+        if (args.length !== 0 || !/^\d{1,2}-\d{1,2}$/.test(name)) return false;
+        run((range) => Calendar.cmd.setView(range))(name);
+        return true;
+    };
+
     dc.registerCommand('days', run((str) => Calendar.cmd.setDays(str)));
     dc.registerCommand('week', run((str) => Calendar.cmd.setDays(str))); // <--- NEW ALIAS
+    dc.registerCommand('year', run((...a) => Calendar.cmd.setYear(a)));
     
     dc.registerCommand('or',       run((...a) => Calendar.cmd.addOverride(a)));
     dc.registerCommand('override', run((...a) => Calendar.cmd.addOverride(a)));
@@ -203,6 +222,7 @@ document.addEventListener('DOMContentLoaded', () => {
         window.devConsole.prompt('are you sure you want to delete ALL data? y/n', (yes) => {
             if (yes) {
                 Calendar.cmd.dumpAll();
+                syncPrivilegedCommands();
                 window.devConsole.print('all data dumped.', 'error');
             } else {
                 window.devConsole.print('cancelled.');
@@ -210,258 +230,585 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
     // --- Help ---
-    const HELP = {
-        distance: [
-            'distance <locA>-<locB> <h.m>',
-            '',
-            '  define or edit symmetric travel time between two locations.',
-            '  minutes: 1 digit = tens; 2 digits = 00-55, multiples of 5.',
-            '  example: distance dorm-fax 0.2',
-        ].join('\n'),
+    // One spec per canonical command. Aliases, the index and `help` lookup are
+    // all derived from this table, so the three cannot drift apart.
+    const COMMAND_GROUPS = [
+        ['events', 'events'],
+        ['templates', 'templates'],
+        ['view', 'view & calendar'],
+        ['data', 'data'],
+        ['console', 'console'],
+    ];
 
-        template: [
-            'template <name> <location> <color> <duration>',
-            '',
-            '  define a reusable template for events.',
-            '  color is a mandatory 3-digit hex without #.',
-            '  duration uses time notation, e.g. 0.2 or a.5.',
-            '  example: template temp2 fax 42f 0.4',
-        ].join('\n'),
+    const COMMAND_DOCS = [
+        {
+            name: 'add',
+            aliases: ['a'],
+            group: 'events',
+            usage: ['add <selector> <range> <location> [name] [color]'],
+            summary: 'add a dated, weekly, monthly or yearly event.',
+            details: [
+                'selector: one of',
+                '  w<days>        weekly (w2,5)',
+                '  d<date>        a single date (d127)',
+                '  y<DDMM>        yearly (y2711)',
+                '  m<day>         monthly (m27)',
+                'or a compact form:',
+                '  .<weekdays>    weekly (.135)',
+                '  <1-7>          first Mon-Sun in the next 7 days (excludes today)',
+                '  .              today',
+                '  + / +N         tomorrow / N days from today',
+                '  <day><month>   date; month 1-9 or a/b/c for Oct/Nov/Dec',
+                '                 (44 = 4 Apr, 1a = 1 Oct, 127 = 12 Jul)',
+                '  DDMM / DDMMYY  legacy date (1711 / 171126)',
+                '  DD-            monthly (27-)',
+                '  DDMM-          yearly (2711-)',
+                '',
+                'range: <start>-<end> or <start>+<duration> (e.g. 1.35+6.5).',
+                'time: hour [1-24 | a-f] [.MM] [a|p]?',
+                '  without a/p, 7..c are AM and 1..6 are PM; d/e/f are 13/14/15.',
+                '  13..24 are explicit 24-hour times (24 only as 24:00); no a/p.',
+                'a lone start is accepted as a 5-minute event (warned in console).',
+                'monthly days beyond a month fall on its last day.',
+                'Feb 29 yearly events occur on Feb 28 in non-leap years.',
+                'omit <name> to auto-name as <location>#1, #2, ...',
+                'omit <color> for a random one.',
+            ],
+            examples: [
+                'add w2,5 2.5p-4p work MEET',
+                'add d281126 3p-7.5p work EXAM 555',
+                'add 127 3p work TAXES',
+                'add m27 3p-4p work PAYDAY',
+                'a .135 b-c work gym',
+            ],
+        },
 
-        add: [
-            'add w<days>   <range> <location> <name> [color]',
-            'add d<DDMMYY> <range> <location> <name> [color]',
-            'add y<DDMM>   <range> <location> <name> [color]',
-            'add m<day>    <range> <location> <name> [color]',
-            '',
-            '  time: hour [1-12 | a-f] [.MM] [a|p]?',
-            '  without a/p, 7..c are AM, 1..6 are PM, d/e/f are 13/14/15.',
-            '  range: <start>-<end> or <start>+<duration>, e.g. 1.35+6.5.',
-            '  yDDMM repeats yearly; Feb 29 occurs on Feb 28 in non-leap years.',
-            '  m<day> repeats monthly; days beyond a month fall on its last day.',
-            '',
-            '  examples:',
-            '    add w2,5 2.5p-4p fax MRS',
-            '    add d281126 3p-7.5p fax EXAM 555',
-            '    add m27 3p-4p fax PAYDAY',
-        ].join('\n'),
+        {
+            name: 'addt',
+            aliases: ['t'],
+            group: 'events',
+            usage: ['addt <selector> <range|start> <template> [name]'],
+            summary: "add an event using a template's location, color and duration.",
+            details: [
+                'selector accepts the same forms as add (w/d/y/m or compact).',
+                'a start uses the template duration; a range overrides it.',
+                'name defaults to <template>#1, incrementing per template.',
+            ],
+            examples: [
+                'addt d44 3p temp2',
+                'addt w135 9a temp1 standup',
+                't .135 b.35 temp2',
+                't 2711- b.35-c.35 temp2 bday',
+            ],
+        },
 
-        addt: [
-            'addt w<days>   <start|range> <template> [name]',
-            'addt d<DDMMYY> <start|range> <template> [name]',
-            'addt y<DDMM>   <start|range> <template> [name]',
-            'addt m<day>    <start|range> <template> [name]',
-            '',
-            '  like add, but color and location come from the template.',
-            '  a start uses the template duration; a range overrides it.',
-            '  name defaults to <template>#1, incrementing per template.',
-            '  compact variant: t <days|date|DD-|DDMM-> <start|range> <template> [name]',
-            '  example: addt m27 3p temp2',
-        ].join('\n'),
+        {
+            name: 'detach',
+            aliases: [],
+            group: 'events',
+            usage: ['detach <event> <date> [name]'],
+            summary: 'split one occurrence of a recurring event into its own event.',
+            details: [
+                'disables the recurring event on <date> and adds a copy at the same',
+                'time and location with a new random color.',
+                "the copy keeps the occurrence's length, do-not-disturb and alarm.",
+                'name defaults to the next free <event>#n.',
+                'use reattach to undo.',
+            ],
+            examples: ['detach ev1 1512'],
+        },
 
-        a: [
-            'a <days|date|DD-|DDMM-> <range> <location> <name> [color]',
-            '',
-            '  compact add. no template.',
-            '  <days|date|DD-|DDMM-> is one of',
-            '    weekday digits       (e.g. 135)',
-            '    DDMM / DDMMYY date   (e.g. 1711 / 171126)',
-            '    DD- monthly date     (e.g. 27-)',
-            '    DDMM- yearly date    (e.g. 2711-)',
-            '',
-            '  monthly days beyond a month fall on its last day.',
-            '  Feb 29 yearly events occur on Feb 28 in non-leap years.',
-            '  if no color is provided, a random one is generated.',
-            '',
-            '  example: a 1711 b-c fax tens 256',
-            '           a 27- b-c fax payday',
-            '           a 2711- b-c fax bday',
-        ].join('\n'),
+        {
+            name: 'reattach',
+            aliases: ['retach'],
+            group: 'events',
+            usage: ['reattach <event>'],
+            summary: 'undo a detach.',
+            details: [
+                'removes the detached event and its overrides, and restores the',
+                'original recurring occurrence.',
+                'fails if the original event no longer exists.',
+            ],
+        },
 
-        t: [
-            't <days|date|DD-|DDMM-> <start|range> <template> [name]',
-            '',
-            '  compact templated add.',
-            '  <days|date|DD-|DDMM-> is one of',
-            '    weekday digits       (e.g. 135)',
-            '    DDMM / DDMMYY date   (e.g. 1711 / 171126)',
-            '    DD- monthly date     (e.g. 27-)',
-            '    DDMM- yearly date    (e.g. 2711-)',
-            '',
-            '  a start uses the template duration; a range overrides it.',
-            '  name defaults to <template>#1, incrementing per template.',
-            '  monthly days beyond a month fall on its last day.',
-            '  Feb 29 yearly events occur on Feb 28 in non-leap years.',
-            '',
-            '  example: t 1410 b.35 temp2',
-            '           t 27- b.35 temp2',
-            '           t 2711- b.35-c.35 temp2 bday',
-        ].join('\n'),
+        {
+            name: 'mv',
+            aliases: [],
+            group: 'events',
+            usage: ['mv <old> <new>'],
+            summary: 'rename an event.',
+            details: ['new names cannot contain #.'],
+            examples: ['mv ev7 gym'],
+        },
 
-        length: [
-            'length/len/retime <date> <event> <duration|range>',
-            '',
-            '  override a templated event duration or time range on one date.',
-            '  duration uses time notation (e.g. 0.4); range retimes it (e.g. 3-3.4).',
-            '  range also accepts start+duration (e.g. 3+0.4).',
-            '  examples: length 1410 ev7 0.4',
-            '            length 1410 ev7 3-3.4',
-            '            length 1410 ev7 3+0.4',
-        ].join('\n'),
+        {
+            name: 'rm',
+            aliases: [],
+            group: 'events',
+            usage: ['rm <event>'],
+            summary: 'delete an event.',
+        },
 
-        color: [
-            'color <event> [rgb]',
-            '',
-            '  set the color of a non-templated event.',
-            '  rgb is a 3-digit hex color without #; omit it for a random color.',
-            '  example: color MRS 7af',
-        ].join('\n'),
+        {
+            name: 'stop',
+            aliases: [],
+            group: 'events',
+            usage: ['stop <event> [DDMMYY]'],
+            summary: 'stop a recurring event from a date onward.',
+            details: [
+                'the cutoff date is inclusive and must include the year.',
+                'omit the date to remove the stop; give one again to change it.',
+            ],
+            examples: ['stop ev1 230727', 'stop ev1'],
+        },
 
-        dnb: [
-            'dnb <template>',
-            '',
-            '  toggle do-not-disturb for every event using the template.',
-            '  example: dnb temp2',
-        ].join('\n'),
+        {
+            name: 'length',
+            aliases: ['len', 'retime'],
+            group: 'events',
+            usage: ['length <event> <range|duration> [date]'],
+            summary: "change an event's length or time range.",
+            details: [
+                'works for templated and non-templated events.',
+                'without [date], edits the event itself (all occurrences).',
+                'with [date], sets a one-date override; a single-dated event on',
+                'that date is edited directly instead.',
+                'duration uses time notation (e.g. 0.4); a range retimes it (3-3.4).',
+                'a range also accepts start+duration (3+0.4).',
+            ],
+            examples: ['len ev7 0.4', 'len ev7 3-3.4', 'len ev7 3+0.4 1410'],
+        },
 
-        dnbe: [
-            'dnbe <event>',
-            '',
-            '  toggle do-not-disturb for a single non-templated event.',
-            '  example: dnbe MRS',
-        ].join('\n'),
+        {
+            name: 'or',
+            aliases: ['override'],
+            group: 'events',
+            usage: ['or <date> [events...]'],
+            summary: 'disable recurring events on specific dates.',
+            details: [
+                '<date> is a single date (231227) or a range (231227-271227).',
+                'with no events, disables all current recurring events for the day.',
+            ],
+            examples: [
+                'or 231227',
+                'or 231227 ev1 ev2',
+                'override 231227-271227',
+            ],
+        },
 
-        stop: [
-            'stop <event> [DDMMYY]',
-            '',
-            '  stop a weekly, monthly, or yearly event on and after a date.',
-            '  the cutoff date is inclusive and must include the year.',
-            '  omit the date to remove the stop date.',
-            '  provide a date again to change an existing stop date.',
-            '',
-            '  examples: stop ev1 230727',
-            '            stop ev1',
-        ].join('\n'),
+        {
+            name: 'restore',
+            aliases: [],
+            group: 'events',
+            usage: ['restore <date|range> [events...]'],
+            summary: 'remove overrides from specific dates.',
+            details: [
+                'clears both disabled-event overrides and length/range overrides.',
+                '<date> is a single date (231227) or a range (231227-271227).',
+                'with no events, removes all overrides for the day.',
+            ],
+            examples: [
+                'restore 231227',
+                'restore 231227 ev1 ev3',
+                'restore 231227-271227',
+            ],
+        },
 
-        item: [
-            'item <template> item1 item2 -item3 -item4',
-            '',
-            '  bare item names are added; -item names are removed.',
-            '  conflicts prompt for y/n.',
-        ].join('\n'),
+        {
+            name: 'color',
+            aliases: ['rgb', 'col'],
+            group: 'events',
+            usage: ['color <event> [rgb]'],
+            summary: 'set the color of a non-templated event.',
+            details: [
+                'rgb is a 3-digit hex color without #; omit it for a random color.',
+            ],
+            examples: ['color MEET 7af'],
+        },
 
-        del: [
-            'del <template>',
-            '',
-            '  delete a template.',
-        ].join('\n'),
+        {
+            name: 'dnbe',
+            aliases: [],
+            group: 'events',
+            usage: ['dnbe <event>'],
+            summary: 'toggle do-not-disturb for a single non-templated event.',
+            examples: ['dnbe MEET'],
+        },
 
-        rm: [
-            'rm <event>',
-            '',
-            '  delete an event.',
-        ].join('\n'),
+        {
+            name: 'template',
+            aliases: [],
+            group: 'templates',
+            usage: ['template <name> <location> <color> <duration>'],
+            summary: 'define a reusable event template.',
+            details: [
+                'color is a 3-digit hex without #.',
+                'duration uses time notation (e.g. 0.2 or a.5).',
+            ],
+            examples: ['template temp2 work 42f 0.4'],
+        },
 
-        mv: [
-            'mv <old> <new>',
-            '',
-            '  change an event name.',
-        ].join('\n'),
+        {
+            name: 'del',
+            aliases: [],
+            group: 'templates',
+            usage: ['del <template>'],
+            summary: 'delete a template.',
+        },
 
-        print: [
-            'print e/ev/event [name]',
-            'print t/temp/template [name]',
-            'print d/dist/distance/distances',
-            '',
-            '  display events, templates, or distances.',
-            '  list and ls are aliases.',
-            '  without a name, all events or templates are listed.',
-        ].join('\n'),
+        {
+            name: 'tlen',
+            aliases: ['tlength'],
+            group: 'templates',
+            usage: ['tlen <template> <duration>'],
+            summary: "change a template's default duration.",
+            details: [
+                'events that do not override their duration follow it.',
+            ],
+            examples: ['tlen temp2 0.4'],
+        },
 
-        view: [
-            'view [<start>-<end>]',
-            '',
-            '  set visible hour range. single-hour granularity, 0-24.',
-            '  default: view 7-19',
-            '  example: view 06-20',
-        ].join('\n'),
+        {
+            name: 'dnb',
+            aliases: [],
+            group: 'templates',
+            usage: ['dnb <template>'],
+            summary: 'toggle do-not-disturb for every event using a template.',
+            examples: ['dnb temp2'],
+        },
 
-        time: [
-            'time <start>-<end>',
-            '',
-            '  set visible hour range. single-hour granularity, 0-24.',
-            '  example: time 06-20  (alias for view)',
-        ].join('\n'),
+        {
+            name: 'item',
+            aliases: [],
+            group: 'templates',
+            usage: ['item <template> item1 item2 -item3'],
+            summary: 'add or remove items on a template.',
+            details: [
+                'bare names are added; -name removes.',
+                'conflicts prompt for y/n.',
+            ],
+        },
 
-        days: [
-            'days <days>',
-            'week <days>     (alias)',
-            '',
-            '  set which weekdays are visible.',
-            '  formats: 1357 (sorted list) or 1-4 (range).',
-            '  example: days 1-5',
-        ].join('\n'),
+        {
+            name: 'privilege',
+            aliases: [],
+            group: 'templates',
+            usage: ['privilege [template]'],
+            summary: 'expose a template as its own console command.',
+            details: [
+                'privilege theatre lets you write:',
+                '  theatre <selector> <start|range> [name]',
+                'which is the same as:',
+                '  t <selector> <start|range> theatre [name]',
+                'reserved command names (help, add, del, ...) cannot be privileged.',
+                'without a template, lists the privileged ones.',
+            ],
+        },
 
-        or: [
-            'or <date> [events...]',
-            'override <date> [events...]',
-            '',
-            '  disable recurring events for specific dates.',
-            '  <date> can be a single date (231227) or a range (231227-271227).',
-            '  if no events are listed, it disables all current recurring events for that day.',
-            '',
-            '  examples:',
-            '    or 231227           (disables everything on Wed, Dec 23)',
-            '    or 231227 ev1 ev2   (disables only ev1 and ev2)',
-            '    override 231227-271227',
-        ].join('\n'),
+        {
+            name: 'demote',
+            aliases: [],
+            group: 'templates',
+            usage: ['demote <template>'],
+            summary: 'remove a privileged template command.',
+        },
 
-        help: [
-            'help [command]',
-            'h [command]     (alias)',
-            '',
-            '  list commands, or show help for a specific one.',
-        ].join('\n'),
+        {
+            name: 'view',
+            aliases: ['time'],
+            group: 'view',
+            usage: ['view [<start>-<end>]'],
+            summary: 'set the visible hour range.',
+            details: [
+                'single-hour granularity, 0-24. default: view 7-19.',
+                'a bare range like 7-19 is shorthand for view 7-19.',
+            ],
+            examples: ['view 06-20'],
+        },
 
-        restore: [
-            'restore <date|range> [events...]',
-            '',
-            '  remove overrides for specific dates.',
-            '  clears both disabled-event overrides and length/range overrides.',
-            '  <date> can be a single date (231227) or a range (231227-271227).',
-            '  if no events are listed, it removes all overrides for that day.',
-            '',
-            '  examples:',
-            '    restore 231227           (restores everything on Wed, Dec 23)',
-            '    restore 231227 ev1 ev3   (restores only ev1 and ev3)',
-            '    restore 231227-271227',
-        ].join('\n'),
+        {
+            name: 'days',
+            aliases: ['week'],
+            group: 'view',
+            usage: ['days <days>'],
+            summary: 'set which weekdays are visible.',
+            details: [
+                'formats: 1357 (list) or 1-4 (range).',
+            ],
+            examples: ['days 1-5'],
+        },
 
-        dump: [
-            'dump',
-            '',
-            '  delete all calendar data.',
-            '  wipes events, templates, distances, and overrides.',
-        ].join('\n'),
-    };
-    
+        {
+            name: 'year',
+            aliases: [],
+            group: 'view',
+            usage: ['year [y]'],
+            summary: 'override the year inferred by dates, for this session only.',
+            details: [
+                'y may be 2 or 4 digits (28 or 2028).',
+                'affects forms without an explicit year, e.g. 9c and 0912.',
+                'cleared by refreshing the page.',
+            ],
+            examples: ['year 2028', 'year 28'],
+        },
+
+        {
+            name: 'distance',
+            aliases: [],
+            group: 'view',
+            usage: ['distance <locA>-<locB> <h.m>'],
+            summary: 'set travel time between two locations.',
+            details: [
+                'minutes: 1 digit = tens; 2 digits = 00-55, multiples of 5.',
+            ],
+            examples: ['distance home-work 0.2'],
+        },
+
+        {
+            name: 'print',
+            aliases: ['list', 'ls'],
+            group: 'data',
+            usage: [
+                'print e/ev/event [name]',
+                'print t/temp/template [name]',
+                'print d/dist/distance/distances',
+            ],
+            summary: 'display events, templates or distances.',
+            details: [
+                'without a name, all events or templates are listed.',
+            ],
+        },
+
+        {
+            name: 'dump',
+            aliases: [],
+            group: 'data',
+            usage: ['dump'],
+            summary: 'delete all calendar data.',
+            details: [
+                'wipes events, templates, distances, overrides and privileged commands.',
+            ],
+        },
+
+        {
+            name: 'help',
+            aliases: ['h'],
+            group: 'console',
+            usage: ['help [command]'],
+            summary: 'list commands, or show help for one.',
+            details: [
+                'accepts aliases and group names (e.g. help events).',
+            ],
+        },
+
+        {
+            name: 'and',
+            aliases: [],
+            group: 'console',
+            usage: ['and [anything...]'],
+            summary: 'does nothing.',
+        },
+    ];
+
+    const commandDocs = new Map();
+    const commandAliases = new Map();
+    for (const doc of COMMAND_DOCS) {
+        commandDocs.set(doc.name, doc);
+        for (const alias of doc.aliases || []) commandAliases.set(alias, doc.name);
+    }
+
+    function commandDoc(key) {
+        if (commandDocs.has(key)) return commandDocs.get(key);
+        const canonical = commandAliases.get(key);
+        return canonical ? commandDocs.get(canonical) : null;
+    }
+
+    function docLabel(doc) {
+        return doc.aliases && doc.aliases.length
+            ? `${doc.name} (${doc.aliases.join(', ')})`
+            : doc.name;
+    }
+
+    function renderCommandHelp(doc) {
+        const lines = [...doc.usage];
+        if (doc.summary) lines.push('', `  ${doc.summary}`);
+        for (const line of doc.details || []) {
+            lines.push(line === '' ? '' : `  ${line}`);
+        }
+        if (doc.examples && doc.examples.length) {
+            lines.push('', '  examples:');
+            for (const example of doc.examples) lines.push(`    ${example}`);
+        }
+        if (doc.aliases && doc.aliases.length) {
+            lines.push('', `  aliases: ${doc.aliases.join(', ')}`);
+        }
+        return lines.join('\n');
+    }
+
+    function renderCommandIndex(groupFilter) {
+        const lines = ['calendar commands'];
+        for (const [key, label] of COMMAND_GROUPS) {
+            if (groupFilter && groupFilter !== key) continue;
+            const docs = COMMAND_DOCS.filter(doc => doc.group === key);
+            if (!docs.length) continue;
+            const width = Math.max(...docs.map(doc => docLabel(doc).length));
+            lines.push('', `  ${label}`);
+            for (const doc of docs) {
+                const labelText = docLabel(doc).padEnd(width);
+                lines.push(`    ${labelText}  ${doc.summary || ''}`.replace(/\s+$/, ''));
+            }
+        }
+        if (!groupFilter) {
+            const privileged = [...privilegedCommands.keys()].sort();
+            if (privileged.length) {
+                lines.push('', '  privileged templates', `    ${privileged.join(', ')}`);
+            }
+            lines.push('', '  help <command>      aliases work too');
+        }
+        return lines.join('\n');
+    }
+
+    // --- Privileged template commands ---
+    // `privilege theatre` registers a `theatre` command that behaves like
+    // `t <selector> <start|range> theatre [name]`.
+    const privilegedCommands = new Map(); // lowercase command -> template name
+
+    function privilegedHelpText(templateName) {
+        const key = templateName.toLowerCase();
+        const template = Calendar.getState().templates[templateName];
+        const lines = [`${key} <selector> <start|range> [name]`];
+        if (template) {
+            const details = [];
+            if (template.location) details.push(`location ${template.location}`);
+            if (template.color) details.push(`color ${template.color}`);
+            if (Number.isFinite(template.duration)) details.push(`duration ${Calendar.fmtTime(template.duration)}`);
+            if (details.length) lines.push(`  template: ${details.join(', ')}`);
+        }
+        lines.push('', "  see 'help privilege' for more info.");
+        return lines.join('\n');
+    }
+
+    function privilegedHandler(templateName) {
+        const key = templateName.toLowerCase();
+        return run((...args) => {
+            if (args.length === 0) {
+                dc.print(privilegedHelpText(templateName));
+                return;
+            }
+            if (args.length < 2 || args.length > 3)
+                throw new Calendar.ParseError(`usage: ${key} <selector> <start|range> [name]`);
+            Calendar.cmd.addTemplatedCompact([args[0], args[1], templateName, args[2]]);
+        });
+    }
+
+    function addPrivilegedCommand(templateName) {
+        const key = templateName.toLowerCase();
+        if (privilegedCommands.has(key)) return;
+        if (dc.commands[key]) {
+            console.warn(`[privilege] command '${key}' already exists; skipping template '${templateName}'`);
+            return;
+        }
+        privilegedCommands.set(key, templateName);
+        dc.registerCommand(key, privilegedHandler(templateName));
+    }
+
+    function removePrivilegedCommand(key) {
+        if (!privilegedCommands.has(key)) return;
+        privilegedCommands.delete(key);
+        delete dc.commands[key];
+    }
+
+    // Reconcile the registered commands with the persisted privileged list.
+    function syncPrivilegedCommands() {
+        const state = Calendar.getState();
+        const valid = new Set(
+            (Array.isArray(state.privileged) ? state.privileged : [])
+                .filter(name => typeof name === 'string' && state.templates[name])
+        );
+        for (const [key, name] of [...privilegedCommands]) {
+            if (!valid.has(name)) removePrivilegedCommand(key);
+        }
+        for (const name of valid) addPrivilegedCommand(name);
+    }
+
+    dc.registerCommand('privilege', run((...args) => {
+        const state = Calendar.getState();
+        if (!Array.isArray(state.privileged)) state.privileged = [];
+        if (args.length === 0) {
+            const names = state.privileged.filter(name => state.templates[name]);
+            dc.print(names.length
+                ? `privileged: ${names.map(name => name.toLowerCase()).sort().join(', ')}`
+                : 'no privileged templates');
+            return;
+        }
+        if (args.length !== 1) throw new Calendar.ParseError('usage: privilege [template]');
+        const name = args[0];
+        if (!state.templates[name]) throw new Error(`template not found: ${name}`);
+        const key = name.toLowerCase();
+        if (privilegedCommands.has(key)) {
+            dc.print(`already privileged: ${key}`);
+            return;
+        }
+        if (dc.commands[key]) throw new Error(`cannot privilege '${key}': a command with that name already exists`);
+        state.privileged.push(name);
+        Calendar.save();
+        addPrivilegedCommand(name);
+        dc.print(`privileged: ${key}`);
+    }));
+
+    dc.registerCommand('demote', run((...args) => {
+        if (args.length !== 1) throw new Calendar.ParseError('usage: demote <template>');
+        const key = args[0].toLowerCase();
+        const state = Calendar.getState();
+        if (!Array.isArray(state.privileged)) state.privileged = [];
+        if (!state.privileged.some(entry => entry.toLowerCase() === key))
+            throw new Error(`not privileged: ${key}`);
+        state.privileged = state.privileged.filter(entry => entry.toLowerCase() !== key);
+        Calendar.save();
+        removePrivilegedCommand(key);
+        dc.print(`demoted: ${key}`);
+    }));
+
+    window.addEventListener('calendar-state-replaced', syncPrivilegedCommands);
 
     dc.registerCommand('help', (...args) => {
         if (args.length === 0) {
-            dc.print('available: ' + Object.keys(dc.commands).sort().join(', '));
-            dc.print('try: help <command>');
+            dc.print(renderCommandIndex());
             return;
         }
-        let topic = args[0].toLowerCase();
-        if (topic === 'h') topic = 'help';
-        if (topic === 'list' || topic === 'ls') topic = 'print';
-        if (topic === 'len' || topic === 'retime') topic = 'length';
-        const text = HELP[topic];
-        if (!text) { dc.print(`no help for '${topic}'`, 'error'); return; }
-        dc.print(text);
+        const topic = args[0].toLowerCase();
+        if (privilegedCommands.has(topic)) {
+            dc.print(privilegedHelpText(privilegedCommands.get(topic)));
+            return;
+        }
+        const doc = commandDoc(topic);
+        if (doc) { dc.print(renderCommandHelp(doc)); return; }
+        if (COMMAND_GROUPS.some(([key]) => key === topic)) {
+            dc.print(renderCommandIndex(topic));
+            return;
+        }
+        dc.print(`no help for '${topic}'`, 'error');
     });
     dc.registerCommand('h', (...args) => dc.commands.help(...args));
-    
+
+    // Register any commands for templates privileged in saved/imported data.
+    syncPrivilegedCommands();
+
+    // Dev check: every registered command should have a help spec (aliases
+    // included), or be a built-in console command. Warn instead of failing so
+    // the app still works, but keep help from silently drifting.
+    (function validateHelpDocs() {
+        const builtins = new Set(['clear', 'echo']);
+        const missing = Object.keys(dc.commands)
+            .filter(key => !builtins.has(key))
+            .filter(key => !privilegedCommands.has(key))
+            .filter(key => !commandDoc(key));
+        if (missing.length) {
+            console.warn('[help] no help spec for:', missing.sort().join(', '));
+        }
+    })();
+
+
 
     // --- Console hint ---
     document.addEventListener('keydown', (e) => {

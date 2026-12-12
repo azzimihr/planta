@@ -29,6 +29,7 @@ class DevConsole extends HTMLElement {
         this._preMaximizeStyle = null;
         this.pendingPrompt = null;
         this.outputHandler = null;
+        this.fallbackCommand = null;
 
         this.commands = {};
         this.commandHistory = this._loadCommandHistory();
@@ -119,6 +120,19 @@ class DevConsole extends HTMLElement {
                 );
                 this.mobileInputEl?.focus({ preventScroll: true });
             });
+        });
+
+        // Clicking anywhere in the console returns focus to the input, unless
+        // the user is explicitly selecting text or interacting with controls.
+        this.addEventListener('click', (event) => {
+            if (event.target.closest('.console-close')) return;
+            if (event.target.closest('.console-resize')) return;
+            const selection = window.getSelection();
+            if (selection && !selection.isCollapsed && selection.toString()) return;
+            const target = this.mobileInputEl && this.mobileInputEl.offsetParent !== null
+                ? this.mobileInputEl
+                : this.inputEl;
+            target?.focus({ preventScroll: true });
         });
     }
 
@@ -375,6 +389,14 @@ class DevConsole extends HTMLElement {
 
         const cmd = this.commands[name];
         if (!cmd) {
+            if (this.fallbackCommand) {
+                try {
+                    if (this.fallbackCommand(name, args, rawCmd) === true) return;
+                } catch (err) {
+                    this.print(`error: ${err.message}`, 'error');
+                    return;
+                }
+            }
             this.print(`invalid command: '${name}'`, 'error');
             return;
         }
@@ -383,16 +405,19 @@ class DevConsole extends HTMLElement {
     }
 
     executeMobile(rawCmd) {
+        // Keep the alert for immediate feedback, but also append the same
+        // output to the console history so opening it later shows the result.
         const output = [];
         const previousOutputHandler = this.outputHandler;
-        this.outputHandler = text => output.push(String(text));
+        this.outputHandler = (text, type) => output.push({ text: String(text), type });
         try {
             const result = this.execute(rawCmd);
-            if (result !== undefined) output.push(String(result));
+            if (result !== undefined) output.push({ text: String(result), type: 'output' });
         } finally {
             this.outputHandler = previousOutputHandler;
         }
-        if (output.length) window.alert(output.join('\n'));
+        for (const line of output) this.print(line.text, line.type);
+        if (output.length) window.alert(output.map(line => line.text).join('\n'));
     }
 }
 

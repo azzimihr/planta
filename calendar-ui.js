@@ -278,6 +278,40 @@
             if (e.key === 'Escape') e.preventDefault();
             goHome();
         });
+
+        // Typing a command while the calendar is open immediately summons the
+        // console with that first character already entered. Mobile has its own
+        // inline console input, so this only applies to the desktop console.
+        document.addEventListener('keydown', (e) => {
+            if (!document.body.classList.contains('view-calendar')) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+            if (!/^[a-z0-9_.#,+-]$/i.test(e.key)) return;
+            if (e.key === 'q' || e.key === 'Q') return;
+            const dc = window.devConsole;
+            if (!dc || dc.pendingPrompt) return;
+            // The inline mobile console row is visible: leave typing to it.
+            if (dc.mobileInputEl && dc.mobileInputEl.offsetParent !== null) return;
+
+            const active = document.activeElement;
+            if (active && dc.contains(active)) return;
+
+            e.preventDefault();
+            const input = dc.inputEl;
+            if (!input) return;
+            if (!dc.isOpen) {
+                dc.toggle(true);
+                input.value = e.key;
+                input.focus({ preventScroll: true });
+                if (input.setSelectionRange) input.setSelectionRange(1, 1);
+                return;
+            }
+            const start = input.selectionStart ?? input.value.length;
+            const end = input.selectionEnd ?? start;
+            input.value = input.value.slice(0, start) + e.key + input.value.slice(end);
+            const caret = start + e.key.length;
+            input.focus({ preventScroll: true });
+            if (input.setSelectionRange) input.setSelectionRange(caret, caret);
+        });
     }
 
     function show() {

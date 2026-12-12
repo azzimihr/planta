@@ -14,6 +14,7 @@ const Calendar = (() => {
         dated: [],
         overrides: {},
         lengthOverrides: {},
+        privileged: [],
         view: {
             startHour: 4,
             endHour: 22,
@@ -27,6 +28,21 @@ const Calendar = (() => {
     let firebaseUnsynced = null;
     let saveRevision = 0;
     let syncMeta = null;
+    // Session-only year override for dates that would otherwise infer the year.
+    let yearOverride = null;
+
+    function getYearOverride() {
+        return yearOverride;
+    }
+
+    function setYearOverride(year) {
+        yearOverride = Number.isInteger(year) ? year : null;
+        return yearOverride;
+    }
+
+    function inferredYear() {
+        return yearOverride ?? new Date().getFullYear();
+    }
 
     function readSyncMeta() {
         if (syncMeta === null) {
@@ -86,17 +102,15 @@ const Calendar = (() => {
 
     class ParseError extends Error {}
 
-    const RE_TIME  = /^(1[0-2]|[1-9]|[a-f])(?:\.([0-9]{1,2}))?([ap])?$/;
+    const RE_TIME  = /^(2[0-4]|1[0-9]|[1-9]|[a-f])(?:\.([0-9]{1,2}))?([ap])?$/;
     const RE_DURATION = /^([0-9]{1,2}|[a-f])(?:\.([0-9]{1,2}))?$/i;
     const RE_DIST  = /^(\d{1,2})(?:\.([0-9]{1,2}))?$/;
     const RE_DAYS  = /^w(\d(?:,\d)*)$/;
-    const RE_DATE  = /^d(\d{2})(\d{2})(\d{2})?$/;
     const RE_COLOR = /^[0-9a-f]{3}$/;
     const RE_LOC   = /^[a-z0-9_]{1,20}$/i;
     const RE_NAME  = /^[a-z0-9_.#]{1,20}$/i;
     const RE_ITEM  = /^[a-z0-9_]{1,30}$/i;
     const RE_VIEW  = /^(\d{1,2})-(\d{1,2})$/;
-    const RE_COMPACT = /^[0-9]+$/;
 
     function randomColor() {
         const chars = '456789abcdef';
@@ -105,15 +119,62 @@ const Calendar = (() => {
         return hex;
     }
 
-    function parseDate(s) {
-        const m = RE_DATE.exec(s);
-        if (!m) throw new ParseError(`invalid date: '${s}'`);
-        const day = parseInt(m[1], 10), month = parseInt(m[2], 10);
-        let year = m[3] ? 2000 + parseInt(m[3], 10) : new Date().getFullYear();
+    const MONTH_LETTERS = { a: 10, b: 11, c: 12 };
+
+    function pad2(n) {
+        return String(n).padStart(2, '0');
+    }
+
+    function makeISO(year, month, day) {
         const d = new Date(year, month - 1, day);
         if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day)
-            throw new ParseError(`invalid date: '${s}'`);
-        return `${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+            throw new ParseError(`invalid date: '${year}-${pad2(month)}-${pad2(day)}'`);
+        return `${year}-${pad2(month)}-${pad2(day)}`;
+    }
+
+    function parseDateBody(s) {
+        // '.' alone means today.
+        if (s === '.') {
+            const now = new Date();
+            return makeISO(now.getFullYear(), now.getMonth() + 1, now.getDate());
+        }
+        // '+' tomorrow, '+N' N days from today.
+        if (/^\+\d*$/.test(s)) {
+            const offset = s.length > 1 ? parseInt(s.slice(1), 10) : 1;
+            const d = new Date();
+            d.setDate(d.getDate() + offset);
+            return makeISO(d.getFullYear(), d.getMonth() + 1, d.getDate());
+        }
+        // A single 1-7 means the first Mon-Sun in the next 7 days, excluding today.
+        if (/^[1-7]$/.test(s)) {
+            const d = new Date();
+            const target = Number(s) % 7; // 1=Mon ... 7=Sun(0)
+            let diff = (target - d.getDay() + 7) % 7;
+            if (diff === 0) diff = 7;
+            d.setDate(d.getDate() + diff);
+            return makeISO(d.getFullYear(), d.getMonth() + 1, d.getDate());
+        }
+        // New date form: <day><month> with month 1-9 or a/b/c (Oct/Nov/Dec).
+        // e.g. 127 = 12 Jul, 1a = 1 Oct, 44 = 4 Apr, 9c = 9 Dec.
+        const compact = /^(\d{1,2})([1-9a-c])$/i.exec(s);
+        if (compact) {
+            const day = parseInt(compact[1], 10);
+            const key = compact[2].toLowerCase();
+            const month = key in MONTH_LETTERS ? MONTH_LETTERS[key] : parseInt(key, 10);
+            return makeISO(inferredYear(), month, day);
+        }
+        // Legacy date form: DDMM / DDMMYY.
+        const legacy = /^(\d{2})(\d{2})(\d{2})?$/.exec(s);
+        if (legacy) {
+            const day = parseInt(legacy[1], 10), month = parseInt(legacy[2], 10);
+            const year = legacy[3] ? 2000 + parseInt(legacy[3], 10) : inferredYear();
+            return makeISO(year, month, day);
+        }
+        throw new ParseError(`invalid date: '${s}'`);
+    }
+
+    function parseDate(s) {
+        return parseDateBody(s[0] === 'd' ? s.slice(1) : s);
     }
 
     function parseYearlyDate(s) {
@@ -159,15 +220,20 @@ const Calendar = (() => {
         const suffix = m[3];
         let hour24;
         if (suffix) {
+            if (h >= 13) throw new ParseError(`cannot use am/pm with hour ${h}: '${s}'`);
             if (suffix === 'a') hour24 = (h === 12) ? 0  : h;
             else                hour24 = (h === 12) ? 12 : h + 12;
         } else {
             if (h >= 7 && h <= 12)      hour24 = h;
             else if (h >= 1 && h <= 6)  hour24 = h + 12;
-            else if (h >= 13 && h <= 15) hour24 = h; // d/e/f: explicit 24-hour times
+            else if (h >= 13 && h <= 24) hour24 = h; // explicit 24-hour times
             else                        throw new ParseError(`cannot deduce am/pm for hour ${h}`);
         }
-        if (hour24 > 23) throw new ParseError(`invalid time: '${s}'`);
+        if (hour24 === 24) {
+            if (min !== 0) throw new ParseError(`invalid time: '${s}'`);
+        } else if (hour24 > 23) {
+            throw new ParseError(`invalid time: '${s}'`);
+        }
         return hour24 * 60 + min;
     }
 
@@ -251,20 +317,16 @@ const Calendar = (() => {
         const monthlyDay = /^(\d{1,2})-$/.exec(s);
         if (monthlyDay)
             return { type: 'monthly', value: parseMonthlyDay(`m${monthlyDay[1]}`) };
-        if (!RE_COMPACT.test(s)) throw new ParseError(`invalid day/date selector: '${s}'`);
-        const allWeekday = /^[1-7]+$/.test(s);
-        let sorted = true;
-        for (let i = 1; i < s.length; i++) {
-            if (s[i] < s[i-1]) { sorted = false; break; }
-        }
-        if (allWeekday && sorted) {
-            const days = [...new Set(s.split('').map(d => parseInt(d, 10)))].sort((a,b)=>a-b);
+        // Weekly selection is prefixed with '.' (e.g. .135).
+        const weekly = /^\.([1-7]+)$/.exec(s);
+        if (weekly) {
+            const days = [...new Set(weekly[1].split('').map(d => parseInt(d, 10)))]
+                .sort((a, b) => a - b);
             return { type: 'weekly', value: days };
         }
-        if (s.length === 6 || s.length === 4) {
-            return { type: 'dated', value: parseDate('d' + s) };
-        }
-        throw new ParseError(`invalid day/date selector: '${s}'`);
+        // Everything else is a date token: '.', '+', '+N', single weekday,
+        // new <day><month>, or legacy DDMM / DDMMYY.
+        return { type: 'dated', value: parseDateBody(s) };
     }
 
 
@@ -279,6 +341,11 @@ const Calendar = (() => {
     function parseName(s) {
         if (!RE_NAME.test(s)) throw new ParseError(`invalid name: '${s}'`);
         return s;
+    }
+    function parseEventName(s) {
+        if (s.includes('#'))
+            throw new ParseError(`event names cannot contain '#': '${s}'`);
+        return parseName(s);
     }
     function parseItem(s) {
         if (!RE_ITEM.test(s)) throw new ParseError(`invalid item: '${s}'`);
@@ -408,6 +475,7 @@ const Calendar = (() => {
         state = normalizeState(newState);
         const ids = [...(state.weekly||[]), ...(state.dated||[])].map(e => e.id);
         nextId = ids.length ? Math.max(...ids.map(i => parseInt(i.slice(1), 10) || 0)) + 1 : 1;
+        window.dispatchEvent(new Event('calendar-state-replaced'));
     }
 
     function normalizeState(input) {
@@ -426,6 +494,9 @@ const Calendar = (() => {
                 ? source.overrides : {},
             lengthOverrides: source.lengthOverrides && typeof source.lengthOverrides === 'object' && !Array.isArray(source.lengthOverrides)
                 ? source.lengthOverrides : {},
+            privileged: Array.isArray(source.privileged)
+                ? source.privileged.filter(name => typeof name === 'string')
+                : [],
             view: { ...defaults.view, ...(source.view || {}) },
         };
 
@@ -473,7 +544,7 @@ const Calendar = (() => {
 
         parseTime, parseRange, parseDuration, parseDistance,
         parseDays, parseDaysOrDate, parseDate, parseYearlyDate, parseMonthlyDay,
-        parseColor, parseLocation, parseName, parseItem, parseViewRange,
+        parseColor, parseLocation, parseName, parseEventName, parseItem, parseViewRange,
         parseVisibleDays,
 
         fmtTime, fmtDateHuman, fmtDateISO,
@@ -488,6 +559,8 @@ const Calendar = (() => {
         getWeekStart: ensureWeekStart,
         setWeekStart,
         getMondayOf,
+
+        getYearOverride, setYearOverride,
 
         distanceKey, getDistance, findEvent, effectiveColor, eventOccursOnDate,
 

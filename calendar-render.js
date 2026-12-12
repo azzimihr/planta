@@ -6,6 +6,17 @@ Calendar.render = (() => {
         getState, getWeekStart, effectiveColor, getDistance, save, eventOccursOnDate,
     } = Calendar;
     let renderedDate = null;
+    let tooltipScrollBound = false;
+
+    // Compact date used in the day headers: 44 = 4 Apr, 1a = 1 Oct, 12c = 12 Dec.
+    function fmtShortDate(date) {
+        const day = date.getDate();
+        const month = date.getMonth() + 1;
+        const token = month <= 9
+            ? String(month)
+            : String.fromCharCode('a'.charCodeAt(0) + month - 10);
+        return `${day}${token}`;
+    }
 
     function render() {
         renderedDate = fmtDateISO(new Date());
@@ -125,7 +136,7 @@ Calendar.render = (() => {
             const date = new Date(ws);
             date.setDate(date.getDate() + (dow - 1)); // dow 1 = Monday
             const isToday = fmtDateISO(date) === todayISO;
-            headHtml += `<div class="cal-head ${isToday ? 'is-today' : ''}">${dayNames[dow - 1]} ${date.getDate()}</div>`;
+            headHtml += `<div class="cal-head ${isToday ? 'is-today' : ''}">${dayNames[dow - 1]} ${fmtShortDate(date)}</div>`;
         }
         dayHead.innerHTML = headHtml;
 
@@ -226,6 +237,19 @@ Calendar.render = (() => {
         }
 
         grid.innerHTML = html;
+        grid.onpointerover = (event) => {
+            const eventEl = event.target.closest('.cal-event');
+            if (!eventEl || !grid.contains(eventEl)) return;
+            if (eventEl.contains(event.relatedTarget)) return;
+            placeTooltip(eventEl, scrollEl, dayHead);
+        };
+        if (!tooltipScrollBound) {
+            tooltipScrollBound = true;
+            scrollEl.addEventListener('scroll', () => {
+                const hovered = grid.querySelector('.cal-event:hover');
+                if (hovered) placeTooltip(hovered, scrollEl, dayHead);
+            }, { passive: true });
+        }
         grid.onclick = (event) => {
             const button = event.target.closest('.cal-alarm');
             if (!button) return;
@@ -358,6 +382,46 @@ Calendar.render = (() => {
         const top = (totalMinutes - startHour * 60) * (hourPx / 60);
         line.style.display = 'block';
         line.style.top = top + 'px';
+    }
+
+    function placeTooltip(eventEl, scrollEl, dayHead) {
+        const tooltip = eventEl.querySelector('.cal-event-tooltip');
+        if (!tooltip) return;
+
+        // Reset to the default (below) placement before measuring.
+        eventEl.classList.remove('is-tooltip-above', 'is-tooltip-inside');
+        let forced = false;
+        if (!tooltip.offsetHeight) {
+            // Measure even if the hover style has not applied yet.
+            tooltip.style.display = 'block';
+            forced = true;
+        }
+        const tipHeight = tooltip.offsetHeight;
+        if (!tipHeight) {
+            if (forced) tooltip.style.display = '';
+            return;
+        }
+
+        const evRect = eventEl.getBoundingClientRect();
+        const scrollRect = scrollEl.getBoundingClientRect();
+        const headRect = dayHead ? dayHead.getBoundingClientRect() : scrollRect;
+        const gridEl = eventEl.closest('.cal-grid');
+        const gridBottom = gridEl ? gridEl.getBoundingClientRect().bottom : scrollRect.bottom;
+        const bottomLimit = Math.min(scrollRect.bottom, gridBottom);
+        const spaceBelow = bottomLimit - (evRect.top + tooltip.offsetTop);
+        const spaceAbove = evRect.top - Math.max(scrollRect.top, headRect.bottom);
+        const gap = 4;
+
+        if (spaceBelow >= tipHeight + gap) {
+            if (forced) tooltip.style.display = '';
+            return;
+        }
+        if (spaceAbove >= tipHeight + gap) {
+            eventEl.classList.add('is-tooltip-above');
+        } else {
+            eventEl.classList.add('is-tooltip-inside');
+        }
+        if (forced) tooltip.style.display = '';
     }
 
     function scrollToNow() {
