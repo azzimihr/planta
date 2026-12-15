@@ -8,9 +8,16 @@ const Goals = (() => {
         { id: 'informational', title: 'Informational' },
         { id: 'personal', title: 'Personal' },
         { id: 'obligations', title: 'Obligations' },
+        { id: 'technical', title: 'Technical' },
+        { id: 'habit', title: 'Habit' },
+        { id: 'small-tasks', title: 'Small tasks' },
+        { id: 'recurring-buys', title: 'Recurring buys' },
     ];
     const LIST_IDS = new Set(LISTS.map(list => list.id));
-    const LEDGER_LIST_ORDER = ['obligations', 'material', 'personal', 'informational'];
+    const LEDGER_LIST_ORDER = [
+        'obligations', 'material', 'personal', 'informational',
+        'technical', 'habit', 'small-tasks', 'recurring-buys',
+    ];
     let state = defaultState();
     let idCounter = 0;
 

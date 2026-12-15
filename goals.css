@@ -1,6 +1,8 @@
 :root {
-    --goal-list-width: clamp(150px, 16vw, 270px);
+    --goal-list-width: clamp(130px, 16vw, 270px);
     --goal-list-height: clamp(165px, 40vh, 400px);
+    --goal-ledger-width: clamp(200px, 24vw, 470px);
+    --goal-column-gap: clamp(8px, 1.2vw, 26px);
 
     /* Goals notebook background — tweak these to change the paper look. */
     --goals-paper-color: #fcfcfa;
@@ -65,12 +67,30 @@ body.view-goals .goals-view {
     inset: 0;
     z-index: 1;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* [outer left] [inner left] [ledger] [inner right] [outer right] */
+    grid-template-columns:
+        var(--goal-list-width)
+        var(--goal-list-width)
+        var(--goal-ledger-width)
+        var(--goal-list-width)
+        var(--goal-list-width);
     grid-template-rows: repeat(2, minmax(0, 1fr));
+    justify-content: center;
     justify-items: center;
     align-items: center;
-    padding: 8vh 0vw 4vh;
+    column-gap: var(--goal-column-gap);
+    padding: 8vh 2vw 4vh;
 }
+
+/* Desktop lane placement: two outer columns flank the central ledger. */
+.goals-board .goal-list[data-list="technical"]      { grid-column: 1; grid-row: 1; }
+.goals-board .goal-list[data-list="habit"]          { grid-column: 1; grid-row: 2; }
+.goals-board .goal-list[data-list="material"]       { grid-column: 2; grid-row: 1; }
+.goals-board .goal-list[data-list="personal"]       { grid-column: 2; grid-row: 2; }
+.goals-board .goal-list[data-list="informational"]  { grid-column: 4; grid-row: 1; }
+.goals-board .goal-list[data-list="obligations"]    { grid-column: 4; grid-row: 2; }
+.goals-board .goal-list[data-list="small-tasks"]    { grid-column: 5; grid-row: 1; }
+.goals-board .goal-list[data-list="recurring-buys"] { grid-column: 5; grid-row: 2; }
 
 .goals-top-button,
 .goals-archive-open {
@@ -169,6 +189,24 @@ body.view-goals .goals-view {
     --goal-color: #5a96ff;
 }
 
+.goal-list[data-list="technical"] {
+    --goal-color: #2e5bd6;
+    --goal-text-color: #fff;
+}
+
+.goal-list[data-list="habit"] {
+    --goal-color: #ff9d3a;
+}
+
+.goal-list[data-list="small-tasks"] {
+    --goal-color: #b7e336;
+}
+
+.goal-list[data-list="recurring-buys"] {
+    --goal-color: #8c1f3d;
+    --goal-text-color: #fff;
+}
+
 .goal-ledger {
     --goal-text-color: #111;
     --goal-card-bg: #fff;
@@ -176,12 +214,10 @@ body.view-goals .goals-view {
     --goal-card-text-color: #111;
     --goal-card-border: rgba(0,0,0,0.2);
     box-sizing: border-box;
-    position: absolute;
-    z-index: 1;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: min(38vw, calc(42vw - var(--goal-list-width) - 24px));
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    justify-self: stretch;
+    align-self: center;
     height: min(78vh, 680px);
     min-width: 0;
     display: flex;
@@ -228,6 +264,10 @@ body.view-goals .goals-view {
 .goal-ledger-card[data-list="informational"] { border-left-color: #ffe65f; }
 .goal-ledger-card[data-list="personal"] { border-left-color: #ae58ff; }
 .goal-ledger-card[data-list="obligations"] { border-left-color: #3f8cff; }
+.goal-ledger-card[data-list="technical"] { border-left-color: #1e46b8; }
+.goal-ledger-card[data-list="habit"] { border-left-color: #ef8a1f; }
+.goal-ledger-card[data-list="small-tasks"] { border-left-color: #93c21e; }
+.goal-ledger-card[data-list="recurring-buys"] { border-left-color: #6f1730; }
 
 .goal-list-title {
     flex: 0 0 auto;
@@ -499,6 +539,22 @@ body.view-goals .goals-view {
     --goal-accent: #0054b4;
     --goal-tint: #d3e6ff;
 }
+.goal-archive-entry[data-list="technical"] {
+    --goal-accent: #1e46b8;
+    --goal-tint: #c9d9ff;
+}
+.goal-archive-entry[data-list="habit"] {
+    --goal-accent: #a85a00;
+    --goal-tint: #ffe3bf;
+}
+.goal-archive-entry[data-list="small-tasks"] {
+    --goal-accent: #557a00;
+    --goal-tint: #e6f7b0;
+}
+.goal-archive-entry[data-list="recurring-buys"] {
+    --goal-accent: #6f1730;
+    --goal-tint: #f0c4cf;
+}
 
 .goal-archive-meta {
     display: flex;
@@ -562,33 +618,17 @@ body.view-goals .goals-view {
         position: relative;
         inset: auto;
         min-height: 100vh;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        grid-template-rows: repeat(2, var(--goal-list-height)) minmax(400px, 65vh);
-        justify-content: center;
-        align-content: start;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
         gap: 14px;
         padding: 84px 4vw 24px;
     }
 
     .goal-ledger {
-        position: relative;
-        top: auto;
-        left: auto;
-        transform: none;
-        grid-column: 1 / -1;
-        justify-self: center;
+        order: -1;
         width: min(86vw, 520px);
         height: min(65vh, 620px);
-    }
-}
-
-@media (min-width: 841px) {
-    .goals-board > .goal-list:nth-child(odd) {
-        transform: translateX(-2vw);
-    }
-
-    .goals-board > .goal-list:nth-child(even) {
-        transform: translateX(2vw);
     }
 }
 
@@ -599,14 +639,6 @@ body.view-goals .goals-view {
     }
 
     .goals-board {
-        position: relative;
-        inset: auto;
-        min-height: 100vh;
-        grid-template-columns: var(--goal-list-width);
-        grid-template-rows: minmax(400px, 65vh) repeat(4, var(--goal-list-height));
-        justify-content: center;
-        align-content: start;
-        gap: 14px;
         padding: 84px 0 24px;
     }
 
@@ -617,8 +649,6 @@ body.view-goals .goals-view {
     .goal-archive-meta { flex-direction: column; gap: 2px; }
     .goal-archive-meta time { text-align: left; }
     .goal-ledger {
-        order: -1;
-        grid-column: auto;
         width: var(--goal-list-width);
         height: min(65vh, 580px);
     }

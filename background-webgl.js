@@ -294,7 +294,7 @@
     const HOME_SHAPE_FEATHER_WIDTH = 15.0;
     const CALENDAR_SHAPE_FEATHER_WIDTH = 60.0;
     const VIEW_TRANSITION_DURATION_MS = 450;
-    const TARGET_FPS = 24;
+    const TARGET_FPS = 30;
     const calendarViewElement = document.querySelector('.calendar-view');
     const pageOpenTime = Date.now() / 1000;
     const timeRandom = salt => {
