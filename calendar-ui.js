@@ -337,12 +337,21 @@
         }
 
         let resizeTimer = null;
+        let lastViewportWidth = window.innerWidth;
         const handleViewportResize = () => {
+            const width = window.innerWidth;
+            // On phones, a height-only change is the keyboard opening/closing:
+            // keep the grid's hour height as-is and just shrink the scroll
+            // window. Only re-render for real width/orientation changes.
+            if (
+                window.matchMedia('(max-width: 680px)').matches &&
+                width === lastViewportWidth
+            ) return;
+            lastViewportWidth = width;
             clearTimeout(resizeTimer);
             resizeTimer = setTimeout(() => render(), 120);
         };
         window.addEventListener('resize', handleViewportResize);
-        window.visualViewport?.addEventListener('resize', handleViewportResize);
 
         // Press q or Escape to return home (unless the console is active).
         document.addEventListener('keydown', (e) => {

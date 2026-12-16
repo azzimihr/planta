@@ -432,6 +432,37 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
 }
 .cal-event.is-overlapping { opacity: var(--cal-event-overlap-alpha); }
 
+/* Event clipped by the view command's end-hour cutoff with < 30 minutes of
+   its own body showing: dark-blue "..." placeholder over the whole clipped
+   span (travel band included); details appear on hover. */
+.cal-event.is-cutoff-placeholder::after { display: none; }
+.cal-event-cutoff-box {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    min-height: 0;
+    overflow: hidden;
+    background: #061b5e;
+    border: 1px solid rgba(80, 159, 255, 0.44);
+    border-left: 4px solid var(--ev-color, #4a9eff);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.1),
+        0 1px 3px rgba(0, 0, 0, 0.25);
+    color: rgba(255, 255, 255, 0.9);
+    user-select: none;
+}
+
+.cal-event-cutoff-dots {
+    display: block;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: -8px 0 0 currentColor, 8px 0 0 currentColor;
+    font-size: 0;
+    line-height: 0;
+}
+
 /* dnb / dnbe: solid red 1px border, no transparency */
 .cal-event.is-dnb {
     opacity: 1;
@@ -807,14 +838,17 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
         overflow-y: auto;
     }
     body.view-calendar .calendar-view {
-        position: relative;
+        /* Pin the whole calendar to the visual viewport so the on-screen
+           keyboard shrinks the grid's scroll window instead of leaving a tall
+           page with empty space below. */
+        position: fixed;
         inset: auto;
+        top: var(--mobile-visual-top, 0px);
+        left: 0;
         width: 100%;
-        top: auto;
-        bottom: auto;
-        height: auto;
-        min-height: var(--mobile-visual-height, 100dvh);
-        overflow: visible;
+        height: var(--mobile-visual-height, 100dvh);
+        min-height: 0;
+        overflow: hidden;
     }
     body:not(.view-calendar) .calendar-view {
         position: fixed;

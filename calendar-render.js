@@ -165,31 +165,22 @@ Calendar.render = (() => {
             if (i === 0 && emptyOverlay) html += emptyOverlay;
             html += '<div class="cal-nowline"></div>';
 
+            const cutoffMin = endHour * 60;
             for (const ev of events) {
                 const topMin = ev.start - ev.travel - startHour * 60;
                 const bottomMin = ev.end - startHour * 60;
                 const top = topMin * (hourPx / 60);
-                const height = Math.max(0, (bottomMin - topMin) * (hourPx / 60));
+                // Clip the event box at the view's end-hour cutoff so it no
+                // longer spills below the bottom of the grid.
+                const clippedBottomMin = Math.min(bottomMin, totalHours * 60);
+                const height = Math.max(0, (clippedBottomMin - topMin) * (hourPx / 60));
                 if (height <= 0) continue;
                 if (top + height < 0) continue;
-                if (top > totalPx) continue;
+                if (top >= totalPx) continue;
 
                 const travelPx = ev.travel * (hourPx / 60);
-                const durationPx = Math.max(0, ev.end - ev.start) * (hourPx / 60);
                 const leaveBy = ev.start - ev.travel;
-                const bodyHeight = height - travelPx;
-                // Classify by the event's own body, not the travel band above it.
-                // Otherwise a short event with a long leave-by is treated as tall
-                // and its content (time, alarm) gets clipped.
-                const isShort = bodyHeight < 36;
-                const tooltipTop = travelPx + Math.max(bodyHeight, isShort ? 22 : 0);
                 const color = effectiveColor(ev) || 'var(--cal-accent)';
-                const eventClasses = ['cal-event'];
-                if (ev.isOverlapping) eventClasses.push('is-overlapping');
-                if (ev.dnb === true) eventClasses.push('is-dnb');
-                if (isShort) eventClasses.push('is-short');
-                if (bodyHeight < 42) eventClasses.push('is-stacked-time-too-short');
-                const cls = eventClasses.join(' ');
 
                 // Fetch items from the template for the tooltip
                 let itemsHtml = '';
@@ -199,6 +190,46 @@ Calendar.render = (() => {
                         itemsHtml = `<div class="cal-event-items">items: ${t.items.join(', ')}</div>`;
                     }
                 }
+
+                // Event runs past the view cutoff with under 30 minutes of its
+                // own body left to show: collapse the whole thing (including
+                // the travel band) into a dark-blue "..." placeholder; full
+                // details remain available on hover.
+                const isCutOff = ev.end > cutoffMin;
+                const visibleBodyMin = cutoffMin - ev.start;
+                if (isCutOff && visibleBodyMin < 30) {
+                    html += `<div class="cal-event is-cutoff-placeholder" ` +
+                        `style="top:${top}px;height:${height}px;` +
+                        `--ev-color:${color};--ev-tooltip-top:${height}px">`;
+                    html += `<div class="cal-event-cutoff-box" aria-label="${ev.name}"><span class="cal-event-cutoff-dots">...</span></div>`;
+                    html += `<div class="cal-event-tooltip">`;
+                    html += `<div class="cal-event-tooltip-name">${ev.name}</div>`;
+                    if (travelPx > 0) {
+                        html += `<div class="cal-event-tooltip-leave">leave ${fmtTime(leaveBy)}</div>`;
+                    }
+                    html += `<div class="cal-event-range">${fmtTime(ev.start)}–${fmtTime(ev.end)}</div>`;
+                    if (itemsHtml) html += itemsHtml;
+                    html += `</div>`;
+                    html += `</div>`;
+                    continue;
+                }
+
+                const durationPx = Math.max(
+                    0,
+                    Math.min(ev.end, cutoffMin) - ev.start
+                ) * (hourPx / 60);
+                const bodyHeight = height - travelPx;
+                // Classify by the event's own body, not the travel band above it.
+                // Otherwise a short event with a long leave-by is treated as tall
+                // and its content (time, alarm) gets clipped.
+                const isShort = bodyHeight < 36;
+                const tooltipTop = travelPx + Math.max(bodyHeight, isShort ? 22 : 0);
+                const eventClasses = ['cal-event'];
+                if (ev.isOverlapping) eventClasses.push('is-overlapping');
+                if (ev.dnb === true) eventClasses.push('is-dnb');
+                if (isShort) eventClasses.push('is-short');
+                if (bodyHeight < 42) eventClasses.push('is-stacked-time-too-short');
+                const cls = eventClasses.join(' ');
 
                 html += `<div class="${cls}" style="top:${top}px;height:${height}px;` +
                     `--ev-color:${color};--ev-travel-height:${travelPx}px;` +
@@ -405,6 +436,24 @@ Calendar.render = (() => {
         const evRect = eventEl.getBoundingClientRect();
         const scrollRect = scrollEl.getBoundingClientRect();
         const headRect = dayHead ? dayHead.getBoundingClientRect() : scrollRect;
+
+        // Keep the tooltip strictly inside the scroller's visible width so a
+        // tooltip on an edge column doesn't create horizontal overflow (which
+        // would add scrollbars and in turn steal height).
+        const scrollContentLeft = scrollRect.left + scrollEl.clientLeft;
+        const scrollContentRight = scrollContentLeft + scrollEl.clientWidth;
+        tooltip.style.maxWidth = `${Math.max(0, scrollEl.clientWidth - 4)}px`;
+        const tipWidth = tooltip.offsetWidth;
+        const margin = 2;
+        let tipLeft = 0;
+        if (evRect.left + tipWidth > scrollContentRight - margin) {
+            tipLeft = scrollContentRight - margin - tipWidth - evRect.left;
+        }
+        if (evRect.left + tipLeft < scrollContentLeft + margin) {
+            tipLeft = scrollContentLeft + margin - evRect.left;
+        }
+        tooltip.style.left = `${tipLeft}px`;
+
         const gridEl = eventEl.closest('.cal-grid');
         const gridBottom = gridEl ? gridEl.getBoundingClientRect().bottom : scrollRect.bottom;
         const bottomLimit = Math.min(scrollRect.bottom, gridBottom);

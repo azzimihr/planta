@@ -375,9 +375,9 @@ body.view-calendar {
         height: var(--mobile-visual-height, 100dvh);
     }
     body.view-calendar {
-        height: auto;
-        min-height: var(--mobile-visual-height, 100dvh);
-        overflow: visible;
+        height: var(--mobile-visual-height, 100dvh);
+        min-height: 0;
+        overflow: hidden;
     }
     body.view-calendar .mind-space {
         position: absolute;
