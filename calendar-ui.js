@@ -224,6 +224,38 @@
             syncSideOffset();
         }
 
+        // Mobile menu option: hide/show the legend. Remembered across visits.
+        const LEGEND_HIDDEN_KEY = 'planta.calendar.legendHidden';
+        const legendToggle = document.getElementById('cal-legend-toggle');
+        const calendarView = document.getElementById('view-calendar');
+        if (legendToggle && calendarView) {
+            const applyLegendHidden = hidden => {
+                calendarView.classList.toggle('is-legend-hidden', hidden);
+                legendToggle.textContent = hidden ? 'show legend' : 'hide legend';
+                // Re-measure the sidebar and redraw the grid (its hour height
+                // is computed from the scroll area height at render time) so
+                // it grows/shrinks immediately without a reload.
+                syncSideOffset();
+                render();
+                requestAnimationFrame(() => {
+                    syncSideOffset();
+                    render();
+                });
+            };
+            let legendHidden = false;
+            try {
+                legendHidden = localStorage.getItem(LEGEND_HIDDEN_KEY) === 'true';
+            } catch (_) {}
+            applyLegendHidden(legendHidden);
+            legendToggle.addEventListener('click', () => {
+                legendHidden = !legendHidden;
+                applyLegendHidden(legendHidden);
+                try {
+                    localStorage.setItem(LEGEND_HIDDEN_KEY, String(legendHidden));
+                } catch (_) {}
+            });
+        }
+
         // Mobile-only dropdown: collapse the secondary buttons under one toggle.
         const sideToggle = document.getElementById('cal-side-toggle');
         const sideMenu = document.getElementById('cal-side-menu');
@@ -254,6 +286,53 @@
             });
             window.addEventListener('resize', () => {
                 if (sideMenu.classList.contains('is-open')) setMenuOpen(true);
+            });
+        }
+
+        // Track the visual viewport so the phone layout follows the on-screen
+        // keyboard. --mobile-visual-height/top are used by the mobile CSS to
+        // keep the calendar, weekday header and console input on screen above
+        // the keyboard instead of letting them scroll out of view.
+        const visualViewport = window.visualViewport;
+        function syncVisualViewport() {
+            if (!visualViewport) return;
+            document.documentElement.style.setProperty(
+                '--mobile-visual-height',
+                `${visualViewport.height}px`
+            );
+            document.documentElement.style.setProperty(
+                '--mobile-visual-top',
+                `${visualViewport.offsetTop}px`
+            );
+            // While typing a command, keep the page pinned at the top so the
+            // weekday/date row cannot be pushed off screen by the keyboard.
+            if (
+                document.activeElement?.classList.contains('mobile-console-input') &&
+                window.scrollY !== 0
+            ) {
+                window.scrollTo(0, 0);
+            }
+        }
+        if (visualViewport) {
+            visualViewport.addEventListener('resize', syncVisualViewport);
+            visualViewport.addEventListener('scroll', syncVisualViewport);
+            syncVisualViewport();
+        }
+
+        // Focusing the phone command box: make sure the page is scrolled to
+        // the top of the calendar so the weekday/date header stays visible,
+        // then re-measure once the keyboard has resized the visual viewport.
+        const mobileConsoleInput = document.querySelector('.mobile-console-input');
+        if (mobileConsoleInput) {
+            mobileConsoleInput.addEventListener('focus', () => {
+                syncVisualViewport();
+                if (calSide && calMain) syncSideOffset();
+                window.scrollTo(0, 0);
+                requestAnimationFrame(() => {
+                    syncVisualViewport();
+                    if (calSide && calMain) syncSideOffset();
+                    window.scrollTo(0, 0);
+                });
             });
         }
 

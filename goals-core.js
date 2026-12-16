@@ -127,7 +127,9 @@ const Goals = (() => {
                 legacyProgressIds.has(id)
             );
         } else {
-            normalized.ledger.inProgress = allCardIds.slice(0, Math.floor(allCardIds.length / 2));
+            // Version 2 predates the ledger, and a missing ledger means nothing
+            // was in progress. Never invent progress by splitting cards in half.
+            normalized.ledger.inProgress = [];
         }
 
         if (Array.isArray(input.archive)) {
@@ -176,6 +178,44 @@ const Goals = (() => {
         if (typeof text !== 'string' || !text.trim()) return false;
         const card = { id: createId(), text: text.trim() };
         state.lists[listId].cards.push(card);
+        persist();
+        return true;
+    }
+
+    function findCardLocation(cardId) {
+        for (const { id } of LISTS) {
+            const index = state.lists[id].cards.findIndex(card => card.id === cardId);
+            if (index >= 0) return { listId: id, index };
+        }
+        return null;
+    }
+
+    function deleteCard(cardId, listId) {
+        if (!LIST_IDS.has(listId)) return false;
+        const cards = state.lists[listId].cards;
+        const index = cards.findIndex(card => card.id === cardId);
+        if (index < 0) return false;
+        cards.splice(index, 1);
+        state.ledger.inProgress = state.ledger.inProgress.filter(id => id !== cardId);
+        persist();
+        return true;
+    }
+
+    function renameCard(cardId, text) {
+        if (typeof text !== 'string' || !text.trim()) return false;
+        const location = findCardLocation(cardId);
+        if (!location) return false;
+        state.lists[location.listId].cards[location.index].text = text.trim();
+        persist();
+        return true;
+    }
+
+    function moveCard(cardId, toList) {
+        if (!LIST_IDS.has(toList)) return false;
+        const location = findCardLocation(cardId);
+        if (!location || location.listId === toList) return false;
+        const [card] = state.lists[location.listId].cards.splice(location.index, 1);
+        state.lists[toList].cards.push(card);
         persist();
         return true;
     }
@@ -254,6 +294,9 @@ const Goals = (() => {
         normalizeState,
         replaceState,
         addCard,
+        deleteCard,
+        renameCard,
+        moveCard,
         setCardProgress,
         archiveCard,
         restoreCard,

@@ -4,6 +4,9 @@ const GoalsUI = (() => {
     let board;
     let archiveOverlay;
     let archiveList;
+    let cardMenu = null;
+    let cardMenuBackdrop = null;
+    let cardMenuContext = null;
 
     function createLane(list) {
         const lane = document.createElement('section');
@@ -78,33 +81,157 @@ const GoalsUI = (() => {
         const toggleButton = document.createElement('button');
         toggleButton.type = 'button';
         toggleButton.className = 'goal-card-toggle';
+        const toggleTarget = ledgerCard ? 'list' : 'In Progress';
         toggleButton.setAttribute(
             'aria-label',
-            `${card.text}. Move to ${ledgerCard ? 'Plan-to' : 'In Progress'}`
+            `${card.text}. Move to ${toggleTarget}`
         );
-        toggleButton.title = `Move to ${ledgerCard ? 'Plan-to' : 'In Progress'}`;
+        toggleButton.title = `Move to ${toggleTarget}`;
 
         const text = document.createElement('span');
         text.className = 'goal-card-text';
         text.textContent = card.text;
         toggleButton.append(text);
 
-        const archiveButton = document.createElement('button');
-        archiveButton.type = 'button';
-        archiveButton.className = 'goal-card-archive';
-        archiveButton.setAttribute('aria-label', 'Archive card');
-        archiveButton.title = 'Archive';
-        archiveButton.innerHTML =
+        const menuButton = document.createElement('button');
+        menuButton.type = 'button';
+        menuButton.className = 'goal-card-menu-button';
+        menuButton.setAttribute('aria-label', 'Card actions');
+        menuButton.setAttribute('aria-haspopup', 'menu');
+        menuButton.setAttribute('aria-expanded', 'false');
+        menuButton.title = 'Actions';
+        menuButton.innerHTML =
             '<svg viewBox="0 0 24 24" aria-hidden="true">' +
-                '<path d="M3 4h18v4H3zM5 8v12h14V8M12 10v7m-3-3 3 3 3-3"/>' +
+                '<circle cx="5" cy="12" r="1.8"/>' +
+                '<circle cx="12" cy="12" r="1.8"/>' +
+                '<circle cx="19" cy="12" r="1.8"/>' +
             '</svg>';
 
-        element.append(toggleButton, archiveButton);
+        element.append(toggleButton, menuButton);
         return element;
+    }
+
+    function closeCardMenu() {
+        if (!cardMenu) return;
+        cardMenuContext?.trigger?.setAttribute('aria-expanded', 'false');
+        cardMenu.remove();
+        cardMenuBackdrop?.remove();
+        cardMenu = null;
+        cardMenuBackdrop = null;
+        cardMenuContext = null;
+    }
+
+    function positionCardMenu(menu, trigger) {
+        const margin = 8;
+        const rect = trigger.getBoundingClientRect();
+        const menuRect = menu.getBoundingClientRect();
+        let left = rect.right - menuRect.width;
+        left = Math.max(margin, Math.min(left, window.innerWidth - menuRect.width - margin));
+        let top = rect.bottom + 4;
+        if (top + menuRect.height > window.innerHeight - margin) {
+            top = rect.top - menuRect.height - 4;
+        }
+        top = Math.max(margin, Math.min(top, window.innerHeight - menuRect.height - margin));
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+    }
+
+    function openCardMenu(trigger, card) {
+        closeCardMenu();
+        const menu = document.createElement('div');
+        menu.className = 'goal-card-menu';
+        menu.setAttribute('role', 'menu');
+        menu.addEventListener('click', handleCardMenuClick);
+
+        cardMenu = menu;
+        cardMenuContext = {
+            cardId: card.dataset.cardId,
+            listId: card.dataset.list,
+            text: card.querySelector('.goal-card-text')?.textContent || '',
+            trigger,
+        };
+
+        const addItem = (label, action) => {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'goal-card-menu-item';
+            item.setAttribute('role', 'menuitem');
+            item.dataset.action = action;
+            item.textContent = label;
+            menu.append(item);
+        };
+        addItem('Archive', 'archive');
+        addItem('Delete', 'delete');
+        addItem('Rename', 'rename');
+        addItem('Move', 'move');
+
+        const root = document.querySelector('.goals-view') || document.body;
+        const backdrop = document.createElement('div');
+        backdrop.className = 'goal-card-menu-backdrop';
+        cardMenuBackdrop = backdrop;
+        root.append(backdrop, menu);
+        trigger.setAttribute('aria-expanded', 'true');
+        positionCardMenu(menu, trigger);
+    }
+
+    function openMoveMenu() {
+        if (!cardMenu || !cardMenuContext) return;
+        cardMenu.classList.add('is-move');
+        cardMenu.replaceChildren();
+        for (const list of Goals.LISTS) {
+            if (list.id === cardMenuContext.listId) continue;
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'goal-card-menu-item goal-card-menu-move';
+            item.setAttribute('role', 'menuitem');
+            item.dataset.action = 'move-to';
+            item.dataset.list = list.id;
+            item.textContent = list.title;
+            cardMenu.append(item);
+        }
+        positionCardMenu(cardMenu, cardMenuContext.trigger);
+    }
+
+    function handleCardMenuClick(event) {
+        const item = event.target.closest('.goal-card-menu-item');
+        if (!item || !cardMenuContext) return;
+        const { cardId, listId, text } = cardMenuContext;
+        const action = item.dataset.action;
+        if (action === 'move') {
+            openMoveMenu();
+            return;
+        }
+        if (action === 'move-to') {
+            closeCardMenu();
+            if (Goals.moveCard(cardId, item.dataset.list)) renderBoard();
+            return;
+        }
+        if (action === 'archive') {
+            closeCardMenu();
+            if (Goals.archiveCard(cardId, listId)) {
+                renderBoard();
+                renderArchive();
+            }
+            return;
+        }
+        if (action === 'delete') {
+            closeCardMenu();
+            if (Goals.deleteCard(cardId, listId)) {
+                renderBoard();
+                renderArchive();
+            }
+            return;
+        }
+        if (action === 'rename') {
+            closeCardMenu();
+            const next = window.prompt('Rename card', text);
+            if (next !== null && next.trim() && Goals.renameCard(cardId, next)) renderBoard();
+        }
     }
 
     function renderBoard() {
         if (!board) return;
+        closeCardMenu();
         const state = Goals.getState();
         const inProgressIds = new Set(state.ledger.inProgress);
         const cardsById = new Map();
@@ -207,13 +334,14 @@ const GoalsUI = (() => {
     }
 
     function handleClick(event) {
-        const archiveButton = event.target.closest('.goal-card-archive');
-        if (archiveButton) {
-            const card = archiveButton.closest('.goal-card');
-            if (Goals.archiveCard(card.dataset.cardId, card.dataset.list)) {
-                renderBoard();
-                renderArchive();
-            }
+        const menuButton = event.target.closest('.goal-card-menu-button');
+        if (menuButton) {
+            const card = menuButton.closest('.goal-card');
+            const isSameMenu = cardMenuContext &&
+                cardMenuContext.trigger === menuButton &&
+                cardMenuContext.cardId === card.dataset.cardId;
+            if (isSameMenu) closeCardMenu();
+            else openCardMenu(menuButton, card);
             return;
         }
 
@@ -320,9 +448,19 @@ const GoalsUI = (() => {
         archiveOverlay.addEventListener('click', event => {
             if (event.target === archiveOverlay) setArchiveOpen(false);
         });
+        document.addEventListener('pointerdown', event => {
+            if (!cardMenu) return;
+            if (cardMenu.contains(event.target)) return;
+            if (event.target.closest?.('.goal-card-menu-button')) return;
+            closeCardMenu();
+        });
+        window.addEventListener('scroll', () => {
+            if (cardMenu) closeCardMenu();
+        }, true);
         document.addEventListener('keydown', event => {
             if (!document.body.classList.contains('view-goals') || event.key !== 'Escape') return;
-            if (!archiveOverlay.hidden) setArchiveOpen(false);
+            if (cardMenu) closeCardMenu();
+            else if (!archiveOverlay.hidden) setArchiveOpen(false);
             else {
                 const form = board.querySelector('.goal-add-form:not([hidden])');
                 if (form) closeAddForm(form);

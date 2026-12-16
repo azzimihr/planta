@@ -115,6 +115,9 @@
 }
 .cal-side-menu { display: contents; }
 
+/* Mobile-only menu entry, e.g. toggling the legend. */
+.cal-side-btn-mobile { display: none; }
+
 .cal-side-btn-home {
     color: var(--cal-accent);
     border-color: var(--cal-accent);
@@ -848,6 +851,12 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     .cal-side-toggle {
         display: block;
     }
+    .cal-side-btn-mobile {
+        display: block;
+    }
+    .calendar-view.is-legend-hidden .cal-side-legend {
+        display: none;
+    }
     .cal-side-menu {
         position: absolute;
         right: 0.6rem;
@@ -907,6 +916,7 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
             var(--mobile-side-offset, 0px)
         );
         min-height: 0;
+        transition: height 0.18s ease;
     }
     .cal-header {
         gap: 0.4rem;
@@ -950,5 +960,11 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     }
     body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::before {
         height: 6px;
+    }
+}
+
+@media (max-width: 680px) and (prefers-reduced-motion: reduce) {
+    .cal-main {
+        transition: none;
     }
 }

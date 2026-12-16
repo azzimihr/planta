@@ -42,7 +42,7 @@
     content: '';
     position: fixed;
     inset: 0;
-    z-index: 3;
+    z-index: 0;
     pointer-events: none;
     background: radial-gradient(
         ellipse at center,
@@ -168,12 +168,7 @@ body.view-goals .goals-view {
     overflow: hidden;
     border-radius: 14px;
     border: 1px solid var(--goal-panel-border, rgba(0,0,0,0.22));
-    background: linear-gradient(
-        150deg,
-        var(--goal-color) 0%,
-        var(--goal-color) 45%,
-        color-mix(in srgb, var(--goal-color) 70%, black) 100%
-    );
+    background: var(--goal-color);
     color: var(--goal-text-color);
 }
 
@@ -340,7 +335,7 @@ body.view-goals .goals-view {
     text-align: left;
 }
 
-.goal-card-archive {
+.goal-card-menu-button {
     position: absolute;
     inset: 0 0 0 auto;
     width: 34px;
@@ -358,17 +353,13 @@ body.view-goals .goals-view {
         border-color 140ms ease;
 }
 
-.goal-card-archive svg {
+.goal-card-menu-button svg {
     width: 16px;
     height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.6;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+    fill: currentColor;
 }
 
-.goal-card-archive:hover {
+.goal-card-menu-button:hover {
     color: var(--goal-card-text-color);
     border-left-color: var(--goal-card-text-color);
 }
@@ -378,15 +369,73 @@ body.view-goals .goals-view {
     outline-offset: -2px;
 }
 
-.goal-card-archive:focus-visible {
+.goal-card-menu-button:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 1px;
+}
+
+.goal-card-menu {
+    position: fixed;
+    z-index: 20;
+    min-width: 108px;
+    display: flex;
+    flex-direction: column;
+    padding: 4px 0;
+    border: 1px solid rgba(0,0,0,0.35);
+    background: #fff;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.2);
+    font: 400 0.86rem/1.2 var(--font-main);
+}
+
+.goal-card-menu.is-move {
+    padding: 0;
+}
+
+.goal-card-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 15;
+    background: rgba(0,0,0,0.35);
+}
+
+.goal-card-menu-item {
+    display: block;
+    width: 100%;
+    padding: 8px 12px;
+    border: 0;
+    background: transparent;
+    color: #111;
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.goal-card-menu-item:hover,
+.goal-card-menu-item:focus-visible {
+    background: rgba(0,0,0,0.07);
+    outline: none;
+}
+
+/* Move destinations share the list-header colors. */
+.goal-card-menu-move[data-list="material"] { background: #ff5982; color: #111; }
+.goal-card-menu-move[data-list="informational"] { background: #ffd45f; color: #111; }
+.goal-card-menu-move[data-list="personal"] { background: #8f76ff; color: #111; }
+.goal-card-menu-move[data-list="obligations"] { background: #5a96ff; color: #111; }
+.goal-card-menu-move[data-list="technical"] { background: #2e5bd6; color: #fff; }
+.goal-card-menu-move[data-list="habit"] { background: #ff9d3a; color: #111; }
+.goal-card-menu-move[data-list="small-tasks"] { background: #b7e336; color: #111; }
+.goal-card-menu-move[data-list="recurring-buys"] { background: #8c1f3d; color: #fff; }
+
+.goal-card-menu-move:hover,
+.goal-card-menu-move:focus-visible {
+    filter: brightness(0.92);
 }
 
 @media (prefers-reduced-motion: reduce) {
     .goal-card,
     .goal-card-toggle,
-    .goal-card-archive,
+    .goal-card-menu-button,
     .goal-add-card,
     .goal-ledger .goal-ledger-card {
         transition: none;
@@ -635,22 +684,102 @@ body.view-goals .goals-view {
 @media (max-width: 680px) {
     :root {
         --goal-list-width: min(86vw, 360px);
-        --goal-list-height: 230px;
+        --goal-list-height: 276px;
     }
 
+    /* Pure black tasks background on phones: no paper, grid or vignette. */
+    .goals-view {
+        background-color: #000;
+        background-image: none;
+    }
+
+    .goals-view::after {
+        display: none;
+    }
+
+    /* Square every corner on the phone tasks screen. */
+    .goals-view,
+    .goals-view * {
+        border-radius: 0 !important;
+    }
+
+    /* Keep scrolling working, but hide every scrollbar on the phone. */
+    .goals-view,
+    .goals-view * {
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+    }
+
+    .goals-view::-webkit-scrollbar,
+    .goals-view *::-webkit-scrollbar {
+        display: none;
+    }
+
+    /* Phone: full-bleed two-up lists, ledger spanning the top. */
     .goals-board {
-        padding: 84px 0 24px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: none;
+        align-items: stretch;
+        justify-items: stretch;
+        justify-content: stretch;
+        gap: 0;
+        /* Clear the absolute home/archive buttons above the full-width ledger. */
+        padding: 116px 0 24px;
+    }
+
+    .goals-board .goal-list[data-list] {
+        grid-column: auto;
+        grid-row: auto;
+        width: auto;
+        /* Shrink to content; the grid row takes the taller of the two lists. */
+        height: auto;
+        max-height: var(--goal-list-height);
+        border-radius: 0;
+        border-left: 0;
+        border-right: 0;
     }
 
     .goals-screen-title { display: none; }
-    .goals-top-button { left: 16px; }
+    .goals-top-button {
+        left: 16px;
+        height: 46px;
+        aspect-ratio: 152 / 73;
+        padding: 0 14px;
+        box-sizing: border-box;
+        display: grid;
+        place-items: center;
+    }
     .goals-archive-open { right: 16px; }
     .goals-archive-overlay { padding: 12px; }
     .goal-archive-meta { flex-direction: column; gap: 2px; }
     .goal-archive-meta time { text-align: left; }
+    /* Opaque white on the controls against the black background. */
+    .goals-top-button,
+    .goals-archive-open {
+        background: #fff;
+    }
+
     .goal-ledger {
-        width: var(--goal-list-width);
-        height: min(65vh, 580px);
+        grid-column: 1 / -1;
+        grid-row: 1;
+        justify-self: stretch;
+        width: 100%;
+        height: auto;
+        max-height: min(65vh, 580px);
+        min-height: 72px;
+        margin-bottom: 25px;
+    }
+
+    /* No horizontal padding inside the list. */
+    .goal-list-title {
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .goal-list-scroll,
+    .goal-lane {
+        padding: 0;
     }
 }
 
