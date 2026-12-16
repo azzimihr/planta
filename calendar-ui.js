@@ -294,8 +294,17 @@
         // keep the calendar, weekday header and console input on screen above
         // the keyboard instead of letting them scroll out of view.
         const visualViewport = window.visualViewport;
+        // Remember the keyboard-closed height/width. A real on-screen keyboard
+        // shows up as the visual viewport shrinking while the command input is
+        // focused on a phone; desktop focus (no keyboard) never triggers it.
+        let baselineHeight = visualViewport?.height || window.innerHeight;
+        let baselineWidth = visualViewport?.width || window.innerWidth;
         function syncVisualViewport() {
             if (!visualViewport) return;
+            if (visualViewport.width !== baselineWidth) {
+                baselineWidth = visualViewport.width;
+                baselineHeight = visualViewport.height;
+            }
             document.documentElement.style.setProperty(
                 '--mobile-visual-height',
                 `${visualViewport.height}px`
@@ -304,12 +313,20 @@
                 '--mobile-visual-top',
                 `${visualViewport.offsetTop}px`
             );
+            const activeInput =
+                document.activeElement?.classList.contains('mobile-console-input');
+            if (!activeInput && visualViewport.height > baselineHeight) {
+                baselineHeight = visualViewport.height;
+            }
+            const keyboardOpen = Boolean(
+                activeInput &&
+                window.matchMedia('(max-width: 680px)').matches &&
+                visualViewport.height < baselineHeight - 120
+            );
+            document.body.classList.toggle('is-typing-mobile', keyboardOpen);
             // While typing a command, keep the page pinned at the top so the
             // weekday/date row cannot be pushed off screen by the keyboard.
-            if (
-                document.activeElement?.classList.contains('mobile-console-input') &&
-                window.scrollY !== 0
-            ) {
+            if (activeInput && window.scrollY !== 0) {
                 window.scrollTo(0, 0);
             }
         }
@@ -320,8 +337,8 @@
         }
 
         // Focusing the phone command box: make sure the page is scrolled to
-        // the top of the calendar so the weekday/date header stays visible,
-        // then re-measure once the keyboard has resized the visual viewport.
+        // the top of the calendar; the viewport resize caused by the on-screen
+        // keyboard toggles `is-typing-mobile` once it actually appears.
         const mobileConsoleInput = document.querySelector('.mobile-console-input');
         if (mobileConsoleInput) {
             mobileConsoleInput.addEventListener('focus', () => {
@@ -333,6 +350,10 @@
                     if (calSide && calMain) syncSideOffset();
                     window.scrollTo(0, 0);
                 });
+            });
+            mobileConsoleInput.addEventListener('blur', () => {
+                document.body.classList.remove('is-typing-mobile');
+                requestAnimationFrame(syncVisualViewport);
             });
         }
 

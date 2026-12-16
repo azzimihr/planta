@@ -950,7 +950,6 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
             var(--mobile-side-offset, 0px)
         );
         min-height: 0;
-        transition: height 0.18s ease;
     }
     .cal-header {
         gap: 0.4rem;
@@ -995,10 +994,14 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::before {
         height: 6px;
     }
-}
 
-@media (max-width: 680px) and (prefers-reduced-motion: reduce) {
-    .cal-main {
-        transition: none;
+    /* While the phone keyboard is up, hide the sidebar and date-range header
+       so the weekday/date-code row gets the full space above the keyboard. */
+    body.view-calendar.is-typing-mobile .cal-side,
+    body.view-calendar.is-typing-mobile .cal-header {
+        display: none;
+    }
+    body.view-calendar.is-typing-mobile .cal-main {
+        height: var(--mobile-visual-height, 100dvh);
     }
 }
