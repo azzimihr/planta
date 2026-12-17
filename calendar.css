@@ -718,6 +718,16 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
 }
 
 /* --- Current-time line --- */
+/* Clip layer keeps the line and its dot marker from contributing scrollable
+   overflow at the grid edges; the line itself can still reach the cutoff. */
+.cal-nowline-clip {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    overflow: clip;
+    pointer-events: none;
+    z-index: 4;
+}
 .cal-nowline {
     position: absolute;
     left: 0;

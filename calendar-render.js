@@ -114,9 +114,19 @@ Calendar.render = (() => {
         const cssBase = parseFloat(
             getComputedStyle(document.documentElement).getPropertyValue('--cal-hour-height')
         ) || 72;
-        const hourPx = availH > 0
-            ? Math.max(cssBase, availH / totalHours)
-            : cssBase;
+        const existingHourPx = parseFloat(
+            grid.style.getPropertyValue('--cal-hour-height')
+        );
+        // While the phone keyboard is open, keep the hour height from before
+        // it opened so a re-render (e.g. after entering a command) doesn't
+        // squash the grid into the shorter viewport; only the scroll window
+        // gets smaller.
+        const keyboardOpen = document.body.classList.contains('is-typing-mobile');
+        const hourPx = keyboardOpen && existingHourPx > 0
+            ? existingHourPx
+            : availH > 0
+                ? Math.max(cssBase, availH / totalHours)
+                : cssBase;
         const totalPx = totalHours * hourPx;
 
         grid.style.setProperty('--cal-hour-height', hourPx + 'px');
@@ -163,7 +173,7 @@ Calendar.render = (() => {
 
             html += `<div class="cal-col ${isToday ? 'is-today' : ''}" data-day="${dow}" style="height:${totalPx}px">`;
             if (i === 0 && emptyOverlay) html += emptyOverlay;
-            html += '<div class="cal-nowline"></div>';
+            html += `<div class="cal-nowline-clip"><div class="cal-nowline"></div></div>`;
 
             const cutoffMin = endHour * 60;
             for (const ev of events) {

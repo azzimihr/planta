@@ -129,10 +129,9 @@ class DevConsole extends HTMLElement {
             if (event.target.closest('.console-resize')) return;
             const selection = window.getSelection();
             if (selection && !selection.isCollapsed && selection.toString()) return;
-            const target = this.mobileInputEl && this.mobileInputEl.offsetParent !== null
-                ? this.mobileInputEl
-                : this.inputEl;
-            target?.focus({ preventScroll: true });
+            // Clicks inside the console window always return focus to its own
+            // input, even when the calendar's inline mobile input is visible.
+            this.inputEl?.focus({ preventScroll: true });
         });
     }
 
@@ -417,7 +416,11 @@ class DevConsole extends HTMLElement {
             this.outputHandler = previousOutputHandler;
         }
         for (const line of output) this.print(line.text, line.type);
-        if (output.length) window.alert(output.map(line => line.text).join('\n'));
+        // Only alert when the regular console window is closed, since the
+        // inline mobile input has nowhere else to show output.
+        if (output.length && !this.isOpen) {
+            window.alert(output.map(line => line.text).join('\n'));
+        }
     }
 }
 

@@ -125,8 +125,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Shard → view wiring ---
     document.querySelectorAll('.menu-shard').forEach(shard => {
         shard.addEventListener('click', () => {
-            if (shard.dataset.target === 'calendar') Calendar.show();
-            if (shard.dataset.target === 'goals') GoalsUI.show();
+            if (shard.dataset.target === 'calendar') window.PlantaNav?.navigate('calendar');
+            if (shard.dataset.target === 'goals') window.PlantaNav?.navigate('goals');
             if (shard.dataset.target === 'terminal') window.devConsole?.toggle();
         });
     });
@@ -136,6 +136,73 @@ document.addEventListener('DOMContentLoaded', () => {
     GoalsUI.init();
     Calendar.init();
     const dc = window.devConsole;
+
+    // --- Screen routing: one hash per screen, phone Back returns home ---
+    // Home is the base history entry; entering a screen pushes an entry, and
+    // the on-screen home button / Escape acts like browser Back. State inside
+    // the views is untouched (calendar/goals data lives in storage/cloud).
+    const SCREEN_HASH = { home: '#home', calendar: '#calendar', goals: '#tasks' };
+    const HASH_SCREEN = {
+        '#home': 'home',
+        '#calendar': 'calendar',
+        '#tasks': 'goals',
+        '#goals': 'goals',
+    };
+    let currentScreen = 'home';
+
+    function screenForHash(hash) {
+        return HASH_SCREEN[hash] || 'home';
+    }
+
+    function applyScreen(screen) {
+        currentScreen = screen;
+        if (screen === 'calendar') {
+            Calendar.show();
+            return;
+        }
+        document.body.classList.remove('is-typing-mobile');
+        if (screen === 'goals') {
+            GoalsUI.show();
+            return;
+        }
+        GoalsUI.hide();
+    }
+
+    function navigate(screen) {
+        if (!SCREEN_HASH[screen] || screen === currentScreen) return;
+        history.pushState({ screen }, '', SCREEN_HASH[screen]);
+        applyScreen(screen);
+    }
+
+    function goHomeNav() {
+        if (currentScreen !== 'home' && history.state?.screen === currentScreen) {
+            history.back();
+            return;
+        }
+        history.replaceState({ screen: 'home' }, '', SCREEN_HASH.home);
+        applyScreen('home');
+    }
+
+    window.PlantaNav = { navigate, home: goHomeNav };
+
+    window.addEventListener('popstate', () => {
+        const screen = screenForHash(location.hash);
+        if (screen !== currentScreen) applyScreen(screen);
+    });
+    window.addEventListener('hashchange', () => {
+        const screen = screenForHash(location.hash);
+        if (screen !== currentScreen) applyScreen(screen);
+    });
+
+    // Seed history so Back from a screen always lands on home, even when the
+    // page was opened directly on #calendar or #tasks.
+    const initialScreen = screenForHash(location.hash);
+    history.replaceState({ screen: 'home' }, '', SCREEN_HASH.home);
+    if (initialScreen !== 'home') {
+        history.pushState({ screen: initialScreen }, '', SCREEN_HASH[initialScreen]);
+    }
+    applyScreen(initialScreen);
+
 
     const run = (fn) => (...args) => {
         try {

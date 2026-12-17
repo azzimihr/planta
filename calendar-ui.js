@@ -75,6 +75,10 @@
     }
 
     function goHome() {
+        if (window.PlantaNav?.home) {
+            window.PlantaNav.home();
+            return;
+        }
         document.body.classList.remove('view-calendar', 'view-goals');
         document.body.classList.add('view-home');
     }

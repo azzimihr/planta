@@ -426,10 +426,19 @@ const GoalsUI = (() => {
         if (open) renderArchive();
     }
 
-    function goHome() {
+    function hide() {
+        closeCardMenu();
         setArchiveOpen(false);
-        document.body.classList.remove('view-goals', 'view-calendar');
+        document.body.classList.remove('view-goals', 'view-calendar', 'is-typing-mobile');
         document.body.classList.add('view-home');
+    }
+
+    function goHome() {
+        if (window.PlantaNav?.home) {
+            window.PlantaNav.home();
+            return;
+        }
+        hide();
     }
 
     function init() {
@@ -481,5 +490,5 @@ const GoalsUI = (() => {
         renderArchive();
     }
 
-    return { init, show, render };
+    return { init, show, render, hide };
 })();
