@@ -14,6 +14,7 @@ const Calendar = (() => {
         dated: [],
         overrides: {},
         lengthOverrides: {},
+        accents: {},
         privileged: [],
         view: {
             startHour: 4,
@@ -28,6 +29,11 @@ const Calendar = (() => {
     let firebaseUnsynced = null;
     let saveRevision = 0;
     let syncMeta = null;
+    // Session-only undo/redo history: never stored in state or synced.
+    let undoEntry = null;
+    let redoEntry = null;
+    let lastCommitted = null;
+    let lastCommittedJson = null;
     // Session-only year override for dates that would otherwise infer the year.
     let yearOverride = null;
 
@@ -102,9 +108,10 @@ const Calendar = (() => {
 
     class ParseError extends Error {}
 
-    const RE_TIME  = /^(2[0-4]|1[0-9]|[1-9]|[a-f])(?:\.([0-9]{1,2}))?([ap])?$/;
-    const RE_DURATION = /^([0-9]{1,2}|[a-f])(?:\.([0-9]{1,2}))?$/i;
-    const RE_DIST  = /^(\d{1,2})(?:\.([0-9]{1,2}))?$/;
+    // Leading-dot decimals like '.45' are shorthand for '0.45'.
+    const RE_TIME  = /^(2[0-4]|1[0-9]|[1-9]|0|[a-f])?(?:\.([0-9]{1,2}))?([ap])?$/;
+    const RE_DURATION = /^([0-9]{1,2}|[a-f])?(?:\.([0-9]{1,2}))?$/i;
+    const RE_DIST  = /^(\d{1,2})?(?:\.([0-9]{1,2}))?$/;
     const RE_DAYS  = /^w(\d(?:,\d)*)$/;
     const RE_COLOR = /^[0-9a-f]{3}$/;
     const RE_LOC   = /^[a-z0-9_]{1,20}$/i;
@@ -197,10 +204,11 @@ const Calendar = (() => {
 
     function parseTime(s) {
         const m = RE_TIME.exec(s);
-        if (!m) throw new ParseError(`invalid time: '${s}'`);
+        if (!m || (m[1] === undefined && m[2] === undefined))
+            throw new ParseError(`invalid time: '${s}'`);
 
         let h;
-        const hs = m[1];
+        const hs = m[1] ?? '0';
         const letterHours = { a: 10, b: 11, c: 12, d: 13, e: 14, f: 15 };
         if (hs in letterHours) h = letterHours[hs];
         else h = parseInt(hs, 10);
@@ -224,7 +232,8 @@ const Calendar = (() => {
             if (suffix === 'a') hour24 = (h === 12) ? 0  : h;
             else                hour24 = (h === 12) ? 12 : h + 12;
         } else {
-            if (h >= 7 && h <= 12)      hour24 = h;
+            if (h === 0)                 hour24 = 0;
+            else if (h >= 7 && h <= 12) hour24 = h;
             else if (h >= 1 && h <= 6)  hour24 = h + 12;
             else if (h >= 13 && h <= 24) hour24 = h; // explicit 24-hour times
             else                        throw new ParseError(`cannot deduce am/pm for hour ${h}`);
@@ -257,9 +266,10 @@ const Calendar = (() => {
 
     function parseDuration(s) {
         const m = RE_DURATION.exec(s);
-        if (!m) throw new ParseError(`invalid duration: '${s}'`);
+        if (!m || (m[1] === undefined && m[2] === undefined))
+            throw new ParseError(`invalid duration: '${s}'`);
 
-        const hourText = m[1].toLowerCase();
+        const hourText = (m[1] ?? '0').toLowerCase();
         const hours = /^[a-f]$/.test(hourText)
             ? 10 + hourText.charCodeAt(0) - 'a'.charCodeAt(0)
             : parseInt(hourText, 10);
@@ -286,8 +296,9 @@ const Calendar = (() => {
 
     function parseDistance(s) {
         const m = RE_DIST.exec(s);
-        if (!m) throw new ParseError(`invalid distance: '${s}'`);
-        const h = parseInt(m[1], 10);
+        if (!m || (m[1] === undefined && m[2] === undefined))
+            throw new ParseError(`invalid distance: '${s}'`);
+        const h = m[1] === undefined ? 0 : parseInt(m[1], 10);
         let min = 0;
         if (m[2] !== undefined) {
             if (m[2].length === 1) {
@@ -450,6 +461,144 @@ const Calendar = (() => {
     }
     function setWeekStart(date) { weekStart = date; }
 
+    function cloneState(source = state) {
+        return JSON.parse(JSON.stringify(source));
+    }
+
+    function snapshotBaseline() {
+        lastCommitted = cloneState();
+        lastCommittedJson = JSON.stringify(lastCommitted);
+    }
+
+    function snapshotGoals() {
+        if (typeof Goals === 'undefined' || !Goals || typeof Goals.getState !== 'function') return null;
+        return Goals.getState();
+    }
+
+    function restoreGoals(snapshot) {
+        if (!snapshot || typeof Goals === 'undefined' || !Goals || typeof Goals.replaceState !== 'function') return;
+        Goals.replaceState(snapshot);
+        if (typeof GoalsUI !== 'undefined' && GoalsUI && typeof GoalsUI.render === 'function') {
+            GoalsUI.render();
+        }
+    }
+
+    function applyHistorySnapshot(entry) {
+        replaceState(cloneState(entry.calendar));
+        if (entry.goals) restoreGoals(entry.goals);
+        save();
+        rerender();
+    }
+
+    function cloneEntry(entry) {
+        return entry ? JSON.parse(JSON.stringify(entry)) : null;
+    }
+
+    // Snapshot everything a console transaction can touch, including the
+    // in-memory undo/redo history so a rollback leaves no trace.
+    function beginTransaction() {
+        return {
+            calendar: cloneState(),
+            goals: snapshotGoals(),
+            yearOverride,
+            nextId,
+            undoEntry: cloneEntry(undoEntry),
+            redoEntry: cloneEntry(redoEntry),
+            lastCommitted: lastCommitted ? cloneState(lastCommitted) : null,
+            lastCommittedJson,
+        };
+    }
+
+    // A successful transaction becomes one undo step, no matter how many
+    // commands were joined with &&.
+    function commitTransaction(tx) {
+        if (!tx) return;
+        const currentJson = JSON.stringify(state);
+        const goalsNow = snapshotGoals();
+        const calendarChanged = currentJson !== JSON.stringify(tx.calendar);
+        const goalsChanged = JSON.stringify(goalsNow) !== JSON.stringify(tx.goals);
+        if (!calendarChanged && !goalsChanged) {
+            // Intermediate commands may have saved even though the net result
+            // equals the start state; restore the untouched history.
+            undoEntry = cloneEntry(tx.undoEntry);
+            redoEntry = cloneEntry(tx.redoEntry);
+            lastCommitted = tx.lastCommitted ? cloneState(tx.lastCommitted) : null;
+            lastCommittedJson = tx.lastCommittedJson;
+            return;
+        }
+        undoEntry = {
+            calendar: cloneState(tx.calendar),
+            goals: goalsChanged ? cloneEntry(tx.goals) : null,
+        };
+        redoEntry = null;
+        if (calendarChanged) {
+            lastCommitted = cloneState();
+            lastCommittedJson = currentJson;
+        }
+    }
+
+    // Restore the pre-transaction state and the exact undo/redo history that
+    // existed before the transaction started.
+    function rollbackTransaction(tx) {
+        if (!tx) return;
+        const calendarChanged = JSON.stringify(state) !== JSON.stringify(tx.calendar);
+        const goalsNow = snapshotGoals();
+        const goalsChanged = JSON.stringify(goalsNow) !== JSON.stringify(tx.goals);
+        const yearChanged = yearOverride !== tx.yearOverride;
+        if (calendarChanged) {
+            // replaceState also refreshes derived state (privileged commands)
+            // and a baseline that save() will not record as a new undo step.
+            replaceState(cloneState(tx.calendar));
+        }
+        nextId = tx.nextId;
+        if (goalsChanged) restoreGoals(cloneEntry(tx.goals));
+        yearOverride = tx.yearOverride;
+        if (calendarChanged) {
+            save();
+            rerender();
+        } else if (yearChanged) {
+            rerender();
+        }
+        undoEntry = cloneEntry(tx.undoEntry);
+        redoEntry = cloneEntry(tx.redoEntry);
+        lastCommitted = tx.lastCommitted ? cloneState(tx.lastCommitted) : null;
+        lastCommittedJson = tx.lastCommittedJson;
+    }
+
+    // Capture the current state as the undo point for an external replacement
+    // such as a local or Firebase import.
+    function captureUndo(includeGoals = false) {
+        undoEntry = {
+            calendar: cloneState(),
+            goals: includeGoals ? snapshotGoals() : null,
+        };
+        redoEntry = null;
+    }
+
+    function undo() {
+        if (!undoEntry) throw new Error('nothing to undo');
+        const entry = undoEntry;
+        const current = {
+            calendar: cloneState(),
+            goals: entry.goals ? snapshotGoals() : null,
+        };
+        undoEntry = null;
+        redoEntry = current;
+        applyHistorySnapshot(entry);
+    }
+
+    function redo() {
+        if (!redoEntry) throw new Error('nothing to redo');
+        const entry = redoEntry;
+        const current = {
+            calendar: cloneState(),
+            goals: entry.goals ? snapshotGoals() : null,
+        };
+        redoEntry = null;
+        undoEntry = current;
+        applyHistorySnapshot(entry);
+    }
+
     function load() {
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
@@ -462,12 +611,25 @@ const Calendar = (() => {
             }
         } catch (e) { console.warn('[calendar] load failed', e); }
         state = DEFAULT_STATE();
+        undoEntry = null;
+        redoEntry = null;
+        snapshotBaseline();
     }
     function save() {
+        const currentJson = JSON.stringify(state);
+        if (lastCommittedJson === null) {
+            lastCommitted = JSON.parse(currentJson);
+            lastCommittedJson = currentJson;
+        } else if (currentJson !== lastCommittedJson) {
+            undoEntry = { calendar: lastCommitted, goals: null };
+            redoEntry = null;
+            lastCommitted = JSON.parse(currentJson);
+            lastCommittedJson = currentJson;
+        }
         try {
             const current = localStorage.getItem(STORAGE_KEY);
             if (current) localStorage.setItem(STORAGE_KEY + '.bak', current);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            localStorage.setItem(STORAGE_KEY, currentJson);
         } catch (e) { console.warn('[calendar] save failed', e); }
         markFirebaseUnsynced();
     }
@@ -475,6 +637,7 @@ const Calendar = (() => {
         state = normalizeState(newState);
         const ids = [...(state.weekly||[]), ...(state.dated||[])].map(e => e.id);
         nextId = ids.length ? Math.max(...ids.map(i => parseInt(i.slice(1), 10) || 0)) + 1 : 1;
+        snapshotBaseline();
         window.dispatchEvent(new Event('calendar-state-replaced'));
     }
 
@@ -494,6 +657,8 @@ const Calendar = (() => {
                 ? source.overrides : {},
             lengthOverrides: source.lengthOverrides && typeof source.lengthOverrides === 'object' && !Array.isArray(source.lengthOverrides)
                 ? source.lengthOverrides : {},
+            accents: source.accents && typeof source.accents === 'object' && !Array.isArray(source.accents)
+                ? source.accents : {},
             privileged: Array.isArray(source.privileged)
                 ? source.privileged.filter(name => typeof name === 'string')
                 : [],
@@ -516,6 +681,10 @@ const Calendar = (() => {
             template.dnb = template.dnb === true;
         }
         for (const event of [...normalized.weekly, ...normalized.dated]) {
+            // Templated events always take their color from the template.
+            // Older data could still carry an explicit color from before that
+            // rule existed; drop it so template color changes apply again.
+            if (event.template) delete event.color;
             if (event.days) {
                 if (Array.isArray(event.alarms)) {
                     event.alarms = Object.fromEntries(
@@ -551,6 +720,8 @@ const Calendar = (() => {
 
         getState: () => state,
         replaceState, load, save,
+        beginTransaction, commitTransaction, rollbackTransaction,
+        captureUndo, undo, redo,
         hasUnsyncedChanges, getSaveRevision: () => saveRevision,
         markFirebaseUnsynced, markFirebaseSynced,
         getSyncMeta: readSyncMeta, setSyncMeta,

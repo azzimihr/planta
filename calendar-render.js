@@ -18,6 +18,16 @@ Calendar.render = (() => {
         return `${day}${token}`;
     }
 
+    // Color of the day's main (accent) event, or null when none is active.
+    function accentColorFor(dateISO) {
+        const state = getState();
+        const id = state.accents?.[dateISO];
+        if (!id) return null;
+        const ev = state.dated.find(e => e.id === id);
+        if (!ev || ev.yearly || ev.monthly || !ev.date || ev.date !== dateISO) return null;
+        return effectiveColor(ev) || 'var(--cal-accent)';
+    }
+
     function render() {
         renderedDate = fmtDateISO(new Date());
         renderHeader();
@@ -145,8 +155,16 @@ Calendar.render = (() => {
         for (const dow of visibleDays) {
             const date = new Date(ws);
             date.setDate(date.getDate() + (dow - 1)); // dow 1 = Monday
-            const isToday = fmtDateISO(date) === todayISO;
-            headHtml += `<div class="cal-head ${isToday ? 'is-today' : ''}">${dayNames[dow - 1]} ${fmtShortDate(date)}</div>`;
+            const dateISO = fmtDateISO(date);
+            const isToday = dateISO === todayISO;
+            const accentColor = accentColorFor(dateISO);
+            const headClasses = ['cal-head'];
+            if (isToday) headClasses.push('is-today');
+            if (accentColor !== null) headClasses.push('has-accent');
+            const accentStyle = accentColor !== null
+                ? ` style="--cal-head-accent:${accentColor}"`
+                : '';
+            headHtml += `<div class="${headClasses.join(' ')}"${accentStyle}>${dayNames[dow - 1]} ${fmtShortDate(date)}</div>`;
         }
         dayHead.innerHTML = headHtml;
 
@@ -190,6 +208,7 @@ Calendar.render = (() => {
 
                 const travelPx = ev.travel * (hourPx / 60);
                 const leaveBy = ev.start - ev.travel;
+                const goLoc = ev.go || null;
                 const color = effectiveColor(ev) || 'var(--cal-accent)';
 
                 // Fetch items from the template for the tooltip
@@ -207,6 +226,10 @@ Calendar.render = (() => {
                 // details remain available on hover.
                 const isCutOff = ev.end > cutoffMin;
                 const visibleBodyMin = cutoffMin - ev.start;
+                // "go" band hangs directly below the event body. Skip it when
+                // the event runs into the view cutoff so it doesn't spill out
+                // of the grid; the tooltip still carries the destination.
+                const goBandPx = goLoc && ev.end < cutoffMin ? 14 : 0;
                 if (isCutOff && visibleBodyMin < 30) {
                     html += `<div class="cal-event is-cutoff-placeholder" ` +
                         `style="top:${top}px;height:${height}px;` +
@@ -218,6 +241,7 @@ Calendar.render = (() => {
                         html += `<div class="cal-event-tooltip-leave">leave ${fmtTime(leaveBy)}</div>`;
                     }
                     html += `<div class="cal-event-range">${fmtTime(ev.start)}–${fmtTime(ev.end)}</div>`;
+                    if (goLoc) html += `<div class="cal-event-tooltip-go">go ${goLoc}</div>`;
                     if (itemsHtml) html += itemsHtml;
                     html += `</div>`;
                     html += `</div>`;
@@ -233,7 +257,7 @@ Calendar.render = (() => {
                 // Otherwise a short event with a long leave-by is treated as tall
                 // and its content (time, alarm) gets clipped.
                 const isShort = bodyHeight < 36;
-                const tooltipTop = travelPx + Math.max(bodyHeight, isShort ? 22 : 0);
+                const tooltipTop = travelPx + Math.max(bodyHeight, isShort ? 22 : 0) + goBandPx;
                 const eventClasses = ['cal-event'];
                 if (ev.isOverlapping) eventClasses.push('is-overlapping');
                 if (ev.dnb === true) eventClasses.push('is-dnb');
@@ -241,7 +265,7 @@ Calendar.render = (() => {
                 if (bodyHeight < 42) eventClasses.push('is-stacked-time-too-short');
                 const cls = eventClasses.join(' ');
 
-                html += `<div class="${cls}" style="top:${top}px;height:${height}px;` +
+                html += `<div class="${cls}" style="top:${top}px;height:${height + goBandPx}px;` +
                     `--ev-color:${color};--ev-travel-height:${travelPx}px;` +
                     `--ev-duration-height:${durationPx}px;--ev-tooltip-top:${tooltipTop}px">`;
                 if (travelPx > 0) {
@@ -263,12 +287,17 @@ Calendar.render = (() => {
                 html += `<span class="cal-event-time">${fmtTime(ev.start)}</span>`;
                 html += `</div>`;
                 html += `</div>`;
+                if (goBandPx > 0) {
+                    html += `<div class="cal-event-go" style="height:${goBandPx}px">` +
+                        `<span class="cal-event-go-label">go ${goLoc}</span></div>`;
+                }
                 html += `<div class="cal-event-tooltip">`;
                 html += `<div class="cal-event-tooltip-name">${ev.name}</div>`;
                 if (travelPx > 0) {
                     html += `<div class="cal-event-tooltip-leave">leave ${fmtTime(leaveBy)}</div>`;
                 }
                 html += `<div class="cal-event-range">${fmtTime(ev.start)}–${fmtTime(ev.end)}</div>`;
+                if (goLoc) html += `<div class="cal-event-tooltip-go">go ${goLoc}</div>`;
                 if (itemsHtml) html += itemsHtml;
                 html += `</div>`;
                 html += `</div>`;
@@ -364,7 +393,9 @@ Calendar.render = (() => {
         let prevLoc = 'dorm';
         for (const ev of events) {
             ev.travel = getDistance(prevLoc, ev.location);
-            prevLoc = ev.location;
+            // `go` is where we head after the event, so it becomes the origin
+            // for travel to the next event.
+            prevLoc = ev.go || ev.location;
         }
     }
 

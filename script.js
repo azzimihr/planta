@@ -1,3 +1,7 @@
+// Block the browser context menu everywhere; custom right-click actions can
+// be layered on this listener later.
+document.addEventListener('contextmenu', (event) => event.preventDefault());
+
 document.addEventListener('DOMContentLoaded', () => {
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('./sw.js')
@@ -136,6 +140,9 @@ document.addEventListener('DOMContentLoaded', () => {
     GoalsUI.init();
     Calendar.init();
     const dc = window.devConsole;
+    dc.beginTransaction = () => Calendar.beginTransaction();
+    dc.commitTransaction = tx => Calendar.commitTransaction(tx);
+    dc.rollbackTransaction = tx => Calendar.rollbackTransaction(tx);
 
     // --- Screen routing: one hash per screen, phone Back returns home ---
     // Home is the base history entry; entering a screen pushes an entry, and
@@ -219,10 +226,10 @@ document.addEventListener('DOMContentLoaded', () => {
             throw new Calendar.ParseError(usage);
 
         const [target, name] = args;
-        if (['e', 'ev', 'event'].includes(target)) {
+        if (['e', 'ev', 'event', 'events'].includes(target)) {
             if (name === undefined) Calendar.cmd.printAllEvents();
             else Calendar.cmd.printEvent(name);
-        } else if (['t', 'temp', 'template'].includes(target)) {
+        } else if (['t', 'temp', 'template', 'templates'].includes(target)) {
             if (name === undefined) Calendar.cmd.printAllTemplates();
             else Calendar.cmd.printTemplate(name);
         } else if (['d', 'dist', 'distance', 'distances'].includes(target)) {
@@ -257,16 +264,24 @@ document.addEventListener('DOMContentLoaded', () => {
         Calendar.cmd.deleteTemplate(a);
         syncPrivilegedCommands();
     }));
+    dc.registerCommand('mvt', run((...a) => renameTemplateCommand(a)));
+    dc.registerCommand('rename', run((...a) => renameTemplateCommand(a)));
     dc.registerCommand('rm',  run((...a) => Calendar.cmd.deleteEvent(a)));
     dc.registerCommand('detach', run((...a) => Calendar.cmd.detachEvent(a)));
     dc.registerCommand('reattach', run((...a) => Calendar.cmd.reattachEvent(a)));
     dc.registerCommand('retach', run((...a) => Calendar.cmd.reattachEvent(a)));
 
-    dc.registerCommand('mv',     run((...a) => Calendar.cmd.renameEvent(a)));
+    dc.registerCommand('merge',  run((...a) => Calendar.cmd.mergeEvents(a)));
+    dc.registerCommand('mv',     run((...a) => Calendar.cmd.moveEvent(a)));
+    dc.registerCommand('mvloc',  run((...a) => Calendar.cmd.renameLocation(a)));
+    dc.registerCommand('mvl',    run((...a) => Calendar.cmd.renameLocation(a)));
+    dc.registerCommand('accent', run((...a) => Calendar.cmd.setAccent(a)));
+    dc.registerCommand('go',     run((...a) => Calendar.cmd.setGo(a)));
 
     dc.registerCommand('print', printDispatch);
     dc.registerCommand('list',  printDispatch);
     dc.registerCommand('ls',    printDispatch);
+    dc.registerCommand('p',     printDispatch);
 
     dc.registerCommand('view', run((range) => Calendar.cmd.setView(range || '7-19')));
     dc.registerCommand('time', run((range) => Calendar.cmd.setView(range || '7-19')));
@@ -285,12 +300,20 @@ document.addEventListener('DOMContentLoaded', () => {
     dc.registerCommand('or',       run((...a) => Calendar.cmd.addOverride(a)));
     dc.registerCommand('override', run((...a) => Calendar.cmd.addOverride(a)));
     dc.registerCommand('restore', run((...a) => Calendar.cmd.restoreOverride(a)));
+    dc.registerCommand('undo', run((...a) => {
+        if (a.length) throw new Calendar.ParseError('usage: undo');
+        Calendar.undo();
+    }));
+    dc.registerCommand('redo', run((...a) => {
+        if (a.length) throw new Calendar.ParseError('usage: redo');
+        Calendar.redo();
+    }));
     dc.registerCommand('dump', () => {
         window.devConsole.prompt('are you sure you want to delete ALL data? y/n', (yes) => {
             if (yes) {
                 Calendar.cmd.dumpAll();
                 syncPrivilegedCommands();
-                window.devConsole.print('all data dumped.', 'error');
+                window.devConsole.print('all data dumped.');
             } else {
                 window.devConsole.print('cancelled.');
             }
@@ -335,10 +358,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 'time: hour [1-24 | a-f] [.MM] [a|p]?',
                 '  without a/p, 7..c are AM and 1..6 are PM; d/e/f are 13/14/15.',
                 '  13..24 are explicit 24-hour times (24 only as 24:00); no a/p.',
+                "  a leading-dot decimal like '.45' equals '0.45' (times and durations).",
                 'a lone start is accepted as a 5-minute event (warned in console).',
                 'monthly days beyond a month fall on its last day.',
                 'Feb 29 yearly events occur on Feb 28 in non-leap years.',
                 'omit <name> to auto-name as <location>#1, #2, ...',
+                'if <name> is already used, asks y/n to use <name>#1, #2, ... instead.',
                 'omit <color> for a random one.',
             ],
             examples: [
@@ -360,6 +385,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'selector accepts the same forms as add (w/d/y/m or compact).',
                 'a start uses the template duration; a range overrides it.',
                 'name defaults to <template>#1, incrementing per template.',
+                'if <name> is already used, asks y/n to use <name>#1, #2, ... instead.',
             ],
             examples: [
                 'addt d44 3p temp2',
@@ -380,6 +406,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'time and location with a new random color.',
                 "the copy keeps the occurrence's length, do-not-disturb and alarm.",
                 'name defaults to the next free <event>#n.',
+                'if [name] is already used, asks y/n to use <name>#1, #2, ... instead.',
                 'use reattach to undo.',
             ],
             examples: ['detach ev1 1512'],
@@ -402,10 +429,71 @@ document.addEventListener('DOMContentLoaded', () => {
             name: 'mv',
             aliases: [],
             group: 'events',
-            usage: ['mv <old> <new>'],
-            summary: 'rename an event.',
-            details: ['new names cannot contain #.'],
-            examples: ['mv ev7 gym'],
+            usage: ['mv <event> <new>', 'mv <event> <date>/[name]'],
+            summary: 'rename an event, or move a single-day event to another date.',
+            details: [
+                'without a slash, renames the event without changing its date.',
+                'with <date>/, moves the event to that date (single-day events only).',
+                '<date> uses the compact selectors of add:',
+                '  . today, + / +N tomorrow / N days from today,',
+                '  1-7 next weekday, 44 = 4 Apr, 231128 = 23 Nov 2028.',
+                'omit [name] after the slash to keep the current name.',
+                'the moved event becomes the main event of its new day.',
+                'new names cannot contain #.',
+            ],
+            examples: [
+                'mv ev7 gym',
+                'mv ev7 231128/',
+                'mv ev7 4/ev7',
+                'mv ev7 +/smth_else',
+            ],
+        },
+
+        {
+            name: 'accent',
+            aliases: [],
+            group: 'events',
+            usage: ['accent <event>'],
+            summary: 'make a single-day event the main event of its day.',
+            details: [
+                'tints the day header with a dimmed version of the event color.',
+                'a later accent on the same day replaces the previous main event.',
+                'accenting the current main event again clears the accent.',
+                'moving the main event moves its accent; deleting it clears the accent.',
+            ],
+            examples: ['accent ev1'],
+        },
+
+        {
+            name: 'merge',
+            aliases: [],
+            group: 'events',
+            usage: ['merge <event1> <event2> [...]'],
+            summary: 'merge compatible weekly events into the first event.',
+            details: [
+                'events must be weekly, with no overlapping weekdays.',
+                'start/end, template, duration, location, go, color,',
+                'do-not-disturb and stop date must all match.',
+                'the first event keeps its name and id; weekdays are combined.',
+                'per-day alarms, overrides, length overrides and detached links',
+                'are preserved. fails without changing anything if incompatible,',
+                'spelling out what matches and what differs for each event.',
+            ],
+            examples: ['merge ev1 ev2', 'merge bazen#1 bazen#2'],
+        },
+
+        {
+            name: 'go',
+            aliases: [],
+            group: 'events',
+            usage: ['go <event> <location>'],
+            summary: 'set where to head immediately after an event.',
+            details: [
+                'shown as a band underneath the event and in its hover tooltip.',
+                'the location must differ from the event location.',
+                'events only; templates do not support go yet.',
+            ],
+            examples: ['go ev1 location5'],
         },
 
         {
@@ -440,7 +528,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'without [date], edits the event itself (all occurrences).',
                 'with [date], sets a one-date override; a single-dated event on',
                 'that date is edited directly instead.',
-                'duration uses time notation (e.g. 0.4); a range retimes it (3-3.4).',
+                "duration uses time notation (e.g. 0.4 or .45); a range retimes it (3-3.4).",
                 'a range also accepts start+duration (3+0.4).',
             ],
             examples: ['len ev7 0.4', 'len ev7 3-3.4', 'len ev7 3+0.4 1410'],
@@ -450,16 +538,22 @@ document.addEventListener('DOMContentLoaded', () => {
             name: 'or',
             aliases: ['override'],
             group: 'events',
-            usage: ['or <date> [events...]'],
+            usage: ['or <dates> [events...]'],
             summary: 'disable recurring events on specific dates.',
             details: [
-                '<date> is a single date (231227) or a range (231227-271227).',
-                'with no events, disables all current recurring events for the day.',
+                '<dates> is a comma-separated list of single dates and/or inclusive',
+                'day ranges, e.g. .-+2 or 231227-271227,44.',
+                'single dates use the compact selectors of add:',
+                '  . today, + / +N tomorrow / N days from today,',
+                '  1-7 next weekday, 44 = 4 Apr, 231128 = 23 Nov 2028.',
+                'with no events, disables all current recurring events for the days.',
+                'fails without changing anything on a bad or overlapping selector.',
             ],
             examples: [
                 'or 231227',
                 'or 231227 ev1 ev2',
                 'override 231227-271227',
+                'or .-+2 ev1',
             ],
         },
 
@@ -510,7 +604,7 @@ document.addEventListener('DOMContentLoaded', () => {
             summary: 'define a reusable event template.',
             details: [
                 'color is a 3-digit hex without #.',
-                'duration uses time notation (e.g. 0.2 or a.5).',
+                'duration uses time notation (e.g. 0.2, a.5 or .45).',
             ],
             examples: ['template temp2 work 42f 0.4'],
         },
@@ -521,6 +615,21 @@ document.addEventListener('DOMContentLoaded', () => {
             group: 'templates',
             usage: ['del <template>'],
             summary: 'delete a template.',
+        },
+
+        {
+            name: 'mvt',
+            aliases: ['rename'],
+            group: 'templates',
+            usage: ['mvt <template> <new>'],
+            summary: 'rename a template everywhere it is referenced.',
+            details: [
+                'updates events using the template and its privileged command name.',
+                'event names are not changed.',
+                'a privileged template cannot be renamed to an existing command name.',
+                'fails if the new template name is already taken.',
+            ],
+            examples: ['mvt temp2 temp3', 'rename temp2 temp3'],
         },
 
         {
@@ -632,17 +741,56 @@ document.addEventListener('DOMContentLoaded', () => {
         },
 
         {
+            name: 'mvloc',
+            aliases: ['mvl'],
+            group: 'view',
+            usage: ['mvloc <old> <new>'],
+            summary: 'rename a location everywhere it appears.',
+            details: [
+                'updates events, templates and distance entries for that location.',
+                'location names must be letters, digits or underscore (max 20).',
+                'fails if the old location is unused or the new one is already in use.',
+            ],
+            examples: ['mvloc home flat', 'mvl work office'],
+        },
+
+        {
             name: 'print',
-            aliases: ['list', 'ls'],
+            aliases: ['list', 'ls', 'p'],
             group: 'data',
             usage: [
-                'print e/ev/event [name]',
-                'print t/temp/template [name]',
+                'print e/ev/event/events [name]',
+                'print t/temp/template/templates [name]',
                 'print d/dist/distance/distances',
             ],
             summary: 'display events, templates or distances.',
             details: [
                 'without a name, all events or templates are listed.',
+            ],
+        },
+
+        {
+            name: 'undo',
+            aliases: [],
+            group: 'data',
+            usage: ['undo'],
+            summary: 'reverse the last calendar change.',
+            details: [
+                'tracks a single step, including confirmed y/n commands and imports.',
+                'the undo/redo history is kept in memory only and is not synced.',
+                'refreshing the page clears the history.',
+            ],
+        },
+
+        {
+            name: 'redo',
+            aliases: [],
+            group: 'data',
+            usage: ['redo'],
+            summary: 'reapply the change that was just undone.',
+            details: [
+                'only available immediately after an undo.',
+                'any new change discards the redo step.',
             ],
         },
 
@@ -654,6 +802,7 @@ document.addEventListener('DOMContentLoaded', () => {
             summary: 'delete all calendar data.',
             details: [
                 'wipes events, templates, distances, overrides and privileged commands.',
+                'the deletion can be reversed with undo until the next change or refresh.',
             ],
         },
 
@@ -665,6 +814,9 @@ document.addEventListener('DOMContentLoaded', () => {
             summary: 'list commands, or show help for one.',
             details: [
                 'accepts aliases and group names (e.g. help events).',
+                'chain commands with & (separate transactions) or && (same',
+                'transaction; && binds tighter). a failed transaction rolls back',
+                'to its start and halts the rest of the chain.',
             ],
         },
 
@@ -783,6 +935,29 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!privilegedCommands.has(key)) return;
         privilegedCommands.delete(key);
         delete dc.commands[key];
+    }
+
+    function renameTemplateCommand(args) {
+        // A privileged template rename must not take over an existing command
+        // name; the sync below re-registers the command under the new name.
+        if (args.length === 2) {
+            const state = Calendar.getState();
+            const [oldName, newRaw] = args;
+            if (state.templates[oldName]) {
+                let newName = null;
+                try { newName = Calendar.parseName(newRaw); } catch (e) { /* renameTemplate reports it */ }
+                if (newName && newName !== oldName) {
+                    const oldKey = oldName.toLowerCase();
+                    const newKey = newName.toLowerCase();
+                    const wasPrivileged = privilegedCommands.has(oldKey) ||
+                        (Array.isArray(state.privileged) && state.privileged.includes(oldName));
+                    if (wasPrivileged && newKey !== oldKey && dc.commands[newKey])
+                        throw new Error(`cannot rename privileged template to '${newName}': command already exists`);
+                }
+            }
+        }
+        Calendar.cmd.renameTemplate(args);
+        syncPrivilegedCommands();
     }
 
     // Reconcile the registered commands with the persisted privileged list.

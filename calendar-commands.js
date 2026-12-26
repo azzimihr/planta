@@ -5,7 +5,7 @@ Calendar.cmd = (() => {
         ParseError, parseLocation, parseDistance, parseName, parseEventName, parseDate, parseYearlyDate,
         parseDays, parseDaysOrDate, parseMonthlyDay, parseColor, parseItem, parseRange, parseViewRange,
         parseTime, parseDuration,
-        fmtTime, getState, save, rerender, findEvent,
+        fmtTime, fmtDateISO, getState, save, rerender, findEvent,
         getYearOverride, setYearOverride,
         distanceKey, effectiveColor, nextEventId, eventOccursOnDate,
     } = Calendar;
@@ -52,45 +52,106 @@ Calendar.cmd = (() => {
         return parseRange(rangeStr);
     }
 
+    function nextNumberedEventName(state, requestedName) {
+        const suffixMatch = /^(.*)#([1-9]\d*)$/.exec(requestedName);
+        const prefix = `${suffixMatch ? suffixMatch[1] : requestedName}#`;
+        let nextNumber = 1;
+        for (const ev of [...state.weekly, ...state.dated]) {
+            if (typeof ev.name !== 'string' || !ev.name.startsWith(prefix)) continue;
+            const suffix = ev.name.slice(prefix.length);
+            if (!/^[1-9]\d*$/.test(suffix)) continue;
+            const number = Number(suffix);
+            if (Number.isSafeInteger(number)) nextNumber = Math.max(nextNumber, number + 1);
+        }
+        let name = `${prefix}${nextNumber}`;
+        while (findEvent(name)) name = `${prefix}${++nextNumber}`;
+        if (name.length > 20)
+            throw new ParseError(`generated event name exceeds 20 characters: '${name}'`);
+        return name;
+    }
+
+    function withFreeEventName(requestedName, commit) {
+        if (!findEvent(requestedName)) {
+            commit(requestedName);
+            return;
+        }
+        const suggested = nextNumberedEventName(getState(), requestedName);
+        window.devConsole.prompt(
+            `event name already used: ${requestedName}\nuse ${suggested} instead? y/n`,
+            (yes) => {
+                if (!yes) {
+                    window.devConsole.print('cancelled.');
+                    return;
+                }
+                const name = findEvent(suggested)
+                    ? nextNumberedEventName(getState(), requestedName)
+                    : suggested;
+                commit(name);
+            }
+        );
+    }
+
+    function scheduleNewEvent(requestedName, create) {
+        withFreeEventName(requestedName, (finalName) => {
+            const { list, event } = create(finalName);
+            const state = getState();
+            if (list === 'weekly') state.weekly.push(event);
+            else state.dated.push(event);
+            save(); rerender();
+        });
+    }
+
     function addEvent(args) {
         const state = getState();
         if (args.length < 3 || args.length > 5)
                 throw new ParseError(`usage: add <selector> <range> <location> [name] [color]`);
         const [selector, rangeStr, locStr, nameStr, colorStr] = args;
         const location = parseLocation(locStr);
-        const name = nameStr ? parseEventName(nameStr) : nextLocationEventName(state, location);
+        const requestedName = nameStr ? parseEventName(nameStr) : nextLocationEventName(state, location);
         const color = colorStr ? parseColor(colorStr) : Calendar.randomColor();
-        const [start, end] = parseAddRange(rangeStr, name);
-        if (findEvent(name)) throw new Error(`event name already used: ${name}`);
-        const id = nextEventId();
+        const [start, end] = parseAddRange(rangeStr, requestedName);
+        const base = { start, end, location, color };
+        let list;
 
         if (selector.startsWith('w')) {
-            const days = parseDays(selector);
-            state.weekly.push({ id, name, days, start, end, location, color });
+            base.days = parseDays(selector);
+            list = 'weekly';
         } else if (selector.startsWith('d')) {
-            const date = parseDate(selector);
-            state.dated.push({ id, name, date, start, end, location, color });
+            base.date = parseDate(selector);
+            list = 'dated';
         } else if (selector.startsWith('y')) {
-            const date = parseYearlyDate(selector);
-            state.dated.push({ id, name, date, yearly: true, start, end, location, color });
+            base.date = parseYearlyDate(selector);
+            base.yearly = true;
+            list = 'dated';
         } else if (selector.startsWith('m')) {
-            const monthDay = parseMonthlyDay(selector);
-            state.dated.push({ id, name, monthly: true, monthDay, start, end, location, color });
+            base.monthDay = parseMonthlyDay(selector);
+            base.monthly = true;
+            list = 'dated';
         } else {
             // New compact selectors: .<weekdays>, <day><month>, '.', '+N',
             // single weekday, legacy DDMM/DDMMYY.
             const parsed = parseDaysOrDate(selector);
             if (parsed.type === 'weekly') {
-                state.weekly.push({ id, name, days: parsed.value, start, end, location, color });
-            } else if (parsed.type === 'yearly') {
-                state.dated.push({ id, name, date: parsed.value, yearly: true, start, end, location, color });
-            } else if (parsed.type === 'monthly') {
-                state.dated.push({ id, name, monthly: true, monthDay: parsed.value, start, end, location, color });
+                base.days = parsed.value;
+                list = 'weekly';
             } else {
-                state.dated.push({ id, name, date: parsed.value, start, end, location, color });
+                if (parsed.type === 'yearly') {
+                    base.date = parsed.value;
+                    base.yearly = true;
+                } else if (parsed.type === 'monthly') {
+                    base.monthDay = parsed.value;
+                    base.monthly = true;
+                } else {
+                    base.date = parsed.value;
+                }
+                list = 'dated';
             }
         }
-        save(); rerender();
+
+        scheduleNewEvent(requestedName, finalName => ({
+            list,
+            event: { id: nextEventId(), name: finalName, ...base },
+        }));
     }
 
     function parseTemplatedTime(timeArg, template, templateName) {
@@ -157,31 +218,30 @@ Calendar.cmd = (() => {
         const t = state.templates[tmplName];
         if (!t) throw new Error(`template not found: ${tmplName}`);
         const { start, duration, hasRange } = parseTemplatedTime(timeArg, t, tmplName);
-        const name = nameStr ? parseEventName(nameStr) : nextTemplateEventName(state, tmplName);
-        if (findEvent(name)) throw new Error(`event name already used: ${name}`);
-        const id = nextEventId();
-        const base = { id, name, start, template: tmplName };
+        const requestedName = nameStr ? parseEventName(nameStr) : nextTemplateEventName(state, tmplName);
+        const base = { start, template: tmplName };
         if (hasRange) base.duration = duration;
+        let list;
 
         if (selector.startsWith('w')) {
             base.days = parseDays(selector);
-            state.weekly.push(base);
+            list = 'weekly';
         } else if (selector.startsWith('d')) {
             base.date = parseDate(selector);
-            state.dated.push(base);
+            list = 'dated';
         } else if (selector.startsWith('y')) {
             base.date = parseYearlyDate(selector);
             base.yearly = true;
-            state.dated.push(base);
+            list = 'dated';
         } else if (selector.startsWith('m')) {
             base.monthDay = parseMonthlyDay(selector);
             base.monthly = true;
-            state.dated.push(base);
+            list = 'dated';
         } else {
             const parsed = parseDaysOrDate(selector);
             if (parsed.type === 'weekly') {
                 base.days = parsed.value;
-                state.weekly.push(base);
+                list = 'weekly';
             } else {
                 if (parsed.type === 'yearly') {
                     base.date = parsed.value;
@@ -192,10 +252,14 @@ Calendar.cmd = (() => {
                 } else {
                     base.date = parsed.value;
                 }
-                state.dated.push(base);
+                list = 'dated';
             }
         }
-        save(); rerender();
+
+        scheduleNewEvent(requestedName, finalName => ({
+            list,
+            event: { id: nextEventId(), name: finalName, ...base },
+        }));
     }
 
     function addTemplatedCompact(args) {
@@ -206,16 +270,14 @@ Calendar.cmd = (() => {
         const t = state.templates[tmplName];
         if (!t) throw new Error(`template not found: ${tmplName}`);
         const { start, duration, hasRange } = parseTemplatedTime(timeArg, t, tmplName);
-        const name = nameStr ? parseEventName(nameStr) : nextTemplateEventName(state, tmplName);
-        if (findEvent(name)) throw new Error(`event name already used: ${name}`);
+        const requestedName = nameStr ? parseEventName(nameStr) : nextTemplateEventName(state, tmplName);
         const parsed = parseDaysOrDate(compact);
-        const id = nextEventId();
-        const base = { id, name, start, template: tmplName };
+        const base = { start, template: tmplName };
         if (hasRange) base.duration = duration;
-
+        let list = 'dated';
         if (parsed.type === 'weekly') {
             base.days = parsed.value;
-            state.weekly.push(base);
+            list = 'weekly';
         } else {
             if (parsed.type === 'yearly') {
                 base.date = parsed.value;
@@ -226,9 +288,12 @@ Calendar.cmd = (() => {
             } else {
                 base.date = parsed.value;
             }
-            state.dated.push(base);
         }
-        save(); rerender();
+
+        scheduleNewEvent(requestedName, finalName => ({
+            list,
+            event: { id: nextEventId(), name: finalName, ...base },
+        }));
     }
 
     function addCompact(args) {
@@ -237,17 +302,16 @@ Calendar.cmd = (() => {
             throw new ParseError(`usage: a <selector> <range> <location> [name] [color]`);
         const [compact, rangeStr, locStr, nameStr, colorStr] = args;
         const location = parseLocation(locStr);
-        const name = nameStr ? parseEventName(nameStr) : nextLocationEventName(state, location);
+        const requestedName = nameStr ? parseEventName(nameStr) : nextLocationEventName(state, location);
         const color = colorStr ? parseColor(colorStr) : Calendar.randomColor();
-        const [start, end] = parseAddRange(rangeStr, name);
-        if (findEvent(name)) throw new Error(`event name already used: ${name}`);
+        const [start, end] = parseAddRange(rangeStr, requestedName);
         const parsed = parseDaysOrDate(compact);
-        const id = nextEventId();
-        const base = { id, name, start, end, location, color };
+        const base = { start, end, location, color };
+        let list = 'dated';
 
         if (parsed.type === 'weekly') {
             base.days = parsed.value;
-            state.weekly.push(base);
+            list = 'weekly';
         } else {
             if (parsed.type === 'yearly') {
                 base.date = parsed.value;
@@ -258,9 +322,12 @@ Calendar.cmd = (() => {
             } else {
                 base.date = parsed.value;
             }
-            state.dated.push(base);
         }
-        save(); rerender();
+
+        scheduleNewEvent(requestedName, finalName => ({
+            list,
+            event: { id: nextEventId(), name: finalName, ...base },
+        }));
     }
 
     function setYear(args) {
@@ -347,15 +414,286 @@ Calendar.cmd = (() => {
         );
     }
 
-    function renameEvent(args) {
-        if (args.length !== 2) throw new ParseError(`usage: mv <old> <new>`);
-        const [oldName, newName] = args;
+    function removeEventAccents(state, eventId) {
+        if (!eventId || !state.accents) return;
+        for (const date of Object.keys(state.accents)) {
+            if (state.accents[date] === eventId) delete state.accents[date];
+        }
+    }
+
+    function moveEvent(args) {
+        if (args.length !== 2)
+            throw new ParseError(`usage: mv <event> <new> | mv <event> <date>/[name]`);
+        const [oldName, target] = args;
         const state = getState();
         const ev = findEvent(oldName);
         if (!ev) throw new Error(`event not found: ${oldName}`);
-        const parsed = parseEventName(newName);
-        if (findEvent(newName)) throw new Error(`event name already used: ${newName}`);
-        ev.name = parsed;
+
+        // Legacy form: mv <event> <new> renames without changing the date.
+        if (!target.includes('/')) {
+            const newName = parseEventName(target);
+            if (newName !== ev.name && findEvent(newName))
+                throw new Error(`event name already used: ${newName}`);
+            ev.name = newName;
+            save(); rerender();
+            return;
+        }
+
+        const slash = target.indexOf('/');
+        if (target.indexOf('/', slash + 1) !== -1)
+            throw new ParseError(`invalid move target: '${target}'`);
+        const datePart = target.slice(0, slash);
+        const namePart = target.slice(slash + 1);
+        if (!datePart) throw new ParseError(`invalid move target: '${target}'`);
+        if (!ev.date || ev.yearly || ev.monthly || ev.days)
+            throw new Error(`mv changes the date only for single-day events: ${oldName}`);
+
+        const newDate = parseDate(datePart);
+        const newName = namePart ? parseEventName(namePart) : ev.name;
+        if (newName !== ev.name && findEvent(newName))
+            throw new Error(`event name already used: ${newName}`);
+
+        ev.date = newDate;
+        ev.name = newName;
+
+        // The moved event leaves its old day's accent behind and becomes the
+        // main event of its destination day, replacing any accent there.
+        removeEventAccents(state, ev.id);
+        if (!state.accents) state.accents = {};
+        state.accents[newDate] = ev.id;
+        save(); rerender();
+    }
+
+    function setAccent(args) {
+        if (args.length === 0)
+            throw new ParseError(`usage: accent <event>`);
+        const name = args[0];
+        if (args.length > 1)
+            throw new ParseError(`usage: accent <event>`);
+        const ev = findEvent(name);
+        if (!ev) throw new Error(`event not found: ${name}`);
+        if (!ev.date || ev.yearly || ev.monthly || ev.days)
+            throw new Error(`accent applies only to single-day events: ${name}`);
+        const state = getState();
+        if (!state.accents) state.accents = {};
+        if (state.accents[ev.date] === ev.id) {
+            // Accenting the day's current main event again clears the accent.
+            delete state.accents[ev.date];
+        } else {
+            state.accents[ev.date] = ev.id;
+        }
+        save(); rerender();
+    }
+
+    function effectiveEventLocation(ev, state) {
+        const template = ev.template && state.templates[ev.template];
+        return template ? template.location : ev.location;
+    }
+
+    function setGo(args) {
+        if (args.length !== 2)
+            throw new ParseError(`usage: go <event> <location>`);
+        const [name, locArg] = args;
+        const state = getState();
+        const ev = findEvent(name);
+        if (!ev) throw new Error(`event not found: ${name}`);
+        const destination = parseLocation(locArg);
+        if (destination === effectiveEventLocation(ev, state))
+            throw new Error(`event already takes place at ${destination}: ${name}`);
+        ev.go = destination;
+        save(); rerender();
+    }
+
+    function mergeEvents(args) {
+        if (args.length < 2)
+            throw new ParseError(`usage: merge <event1> <event2> [...]`);
+        const state = getState();
+        const events = [];
+        const seenIds = new Set();
+        for (const name of args) {
+            const ev = findEvent(name);
+            if (!ev) throw new Error(`event not found: ${name}`);
+            if (!Array.isArray(ev.days))
+                throw new Error(`merge works only on weekly events: ${name}`);
+            if (seenIds.has(ev.id))
+                throw new Error(`duplicate event: ${name}`);
+            seenIds.add(ev.id);
+            events.push(ev);
+        }
+
+        const first = events[0];
+        const dayNames = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        const fmtDays = days => days.length
+            ? [...new Set(days)].sort((a, b) => a - b).map(d => dayNames[d] || d).join(', ')
+            : '(none)';
+        const fmtOverride = value => {
+            if (value && typeof value === 'object' && Number.isFinite(value.start) && Number.isFinite(value.end))
+                return `${fmtTime(value.start)}–${fmtTime(value.end)}`;
+            return Number.isFinite(value) ? fmtTime(value) : String(value);
+        };
+        const labels = {
+            template: 'template',
+            start: 'start',
+            duration: 'duration',
+            end: 'end',
+            stopDate: 'stop date',
+            location: 'location',
+            go: 'go',
+            color: 'color',
+            dnb: 'do-not-disturb',
+        };
+        const values = {
+            template: ev => ev.template || '(none)',
+            start: ev => fmtTime(ev.start),
+            duration: ev => Number.isFinite(ev.duration) ? fmtTime(ev.duration) : '(template default)',
+            end: ev => fmtTime(ev.end),
+            stopDate: ev => ev.stopDate || '(none)',
+            location: ev => effectiveEventLocation(ev, state) || '(none)',
+            go: ev => ev.go || '(none)',
+            color: ev => ev.color || '(none)',
+            dnb: ev => ev.dnb === true ? 'on' : 'off',
+        };
+
+        const mergedDays = new Set(first.days);
+        const daySource = new Map(first.days.map(d => [d, first.name]));
+        const problems = [];
+        for (let i = 1; i < events.length; i++) {
+            const ev = events[i];
+            const sameTemplate = (first.template || null) === (ev.template || null);
+            const fields = ['template', 'start'];
+            // Duration/end are only comparable when both events resolve to the
+            // same shape (template-backed vs template-backed, or plain vs plain).
+            if (sameTemplate) fields.push(first.template ? 'duration' : 'end');
+            fields.push('stopDate', 'location', 'go', 'color', 'dnb');
+            const matches = [];
+            const differs = [];
+            for (const field of fields) {
+                const same = field === 'template'
+                    ? (first.template || null) === (ev.template || null)
+                    : field === 'start' ? first.start === ev.start
+                    : field === 'duration' ? (first.duration ?? null) === (ev.duration ?? null)
+                    : field === 'end' ? first.end === ev.end
+                    : field === 'stopDate' ? (first.stopDate ?? null) === (ev.stopDate ?? null)
+                    : field === 'location'
+                        ? effectiveEventLocation(first, state) === effectiveEventLocation(ev, state)
+                    : field === 'go' ? (first.go ?? null) === (ev.go ?? null)
+                    : field === 'color' ? (first.color ?? null) === (ev.color ?? null)
+                    : (first.dnb === true) === (ev.dnb === true);
+                if (same) matches.push(labels[field]);
+                else differs.push(`${labels[field]} (${values[field](first)} vs ${values[field](ev)})`);
+            }
+            const overlaps = [];
+            for (const day of ev.days) {
+                if (mergedDays.has(day)) overlaps.push(`${fmtDays([day])} with ${daySource.get(day)}`);
+                else { mergedDays.add(day); daySource.set(day, ev.name); }
+            }
+            if (overlaps.length) {
+                differs.push(`weekdays (${overlaps.join(', ')}; ${first.name}: ${fmtDays(first.days)} vs ${ev.name}: ${fmtDays(ev.days)})`);
+            } else {
+                matches.push('weekdays');
+            }
+            if (differs.length) {
+                problems.push(`${first.name} vs ${ev.name}:\n  matches: ${matches.length ? matches.join(', ') : '(none)'}\n  differs: ${differs.join(', ')}`);
+            }
+        }
+
+        const keepId = first.id;
+        const removedById = new Map(events.slice(1).map(ev => [ev.id, ev]));
+        const removeIds = new Set(removedById.keys());
+        const nameById = new Map(events.map(ev => [ev.id, ev.name]));
+
+        // A merged day can only have one set of overrides for the kept event.
+        // Removed events only carry overrides for dates where they actually
+        // occurred; stale entries for non-occurring dates are discarded.
+        const lengthMoves = [];
+        const lengthDrops = [];
+        const overrideProblems = [];
+        for (const date of Object.keys(state.lengthOverrides || {})) {
+            const dayMap = state.lengthOverrides[date];
+            if (!dayMap || typeof dayMap !== 'object' || Array.isArray(dayMap)) continue;
+            const present = [];
+            if (Object.prototype.hasOwnProperty.call(dayMap, keepId)) present.push(keepId);
+            for (const [id, ev] of removedById) {
+                if (!Object.prototype.hasOwnProperty.call(dayMap, id)) continue;
+                if (eventOccursOnDate(ev, date)) present.push(id);
+                else lengthDrops.push({ date, id });
+            }
+            if (present.length > 1) {
+                overrideProblems.push(`  ${date}: ${present.map(id => `${nameById.get(id)} ${fmtOverride(dayMap[id])}`).join(', ')}`);
+            } else if (present.length === 1 && present[0] !== keepId) {
+                lengthMoves.push({ date, fromId: present[0] });
+            }
+        }
+
+        if (problems.length || overrideProblems.length) {
+            const lines = [];
+            if (problems.length) lines.push('cannot merge events:', ...problems);
+            if (overrideProblems.length) {
+                lines.push('cannot merge: conflicting length overrides on the same date:',
+                    ...overrideProblems);
+            }
+            throw new Error(lines.join('\n'));
+        }
+
+        const mergedAlarms = {};
+        for (const ev of events) {
+            for (const day of ev.days) {
+                if (ev.alarms && ev.alarms[day] === true) mergedAlarms[day] = true;
+            }
+        }
+
+        // Validation complete; apply the merge.
+        first.days = [...mergedDays].sort((a, b) => a - b);
+        if (Object.keys(mergedAlarms).length > 0) first.alarms = mergedAlarms;
+        else delete first.alarms;
+
+        if (state.overrides) {
+            for (const date of Object.keys(state.overrides)) {
+                const ids = state.overrides[date];
+                if (!Array.isArray(ids)) continue;
+                const mapped = [];
+                const seen = new Set();
+                let changed = false;
+                for (const id of ids) {
+                    let next = id;
+                    if (removeIds.has(id)) {
+                        // Only carry an override when the removed event really
+                        // occurred on that date before the merge.
+                        if (!eventOccursOnDate(removedById.get(id), date)) {
+                            changed = true;
+                            continue;
+                        }
+                        next = keepId;
+                        changed = true;
+                    }
+                    if (seen.has(next)) { changed = true; continue; }
+                    seen.add(next);
+                    mapped.push(next);
+                }
+                if (mapped.length === 0) delete state.overrides[date];
+                else if (changed) state.overrides[date] = mapped;
+            }
+        }
+
+        if (state.lengthOverrides) {
+            for (const { date, id } of lengthDrops) {
+                const dayMap = state.lengthOverrides[date];
+                if (!dayMap) continue;
+                delete dayMap[id];
+                if (Object.keys(dayMap).length === 0) delete state.lengthOverrides[date];
+            }
+            for (const { date, fromId } of lengthMoves) {
+                const dayMap = state.lengthOverrides[date];
+                dayMap[keepId] = dayMap[fromId];
+                delete dayMap[fromId];
+            }
+        }
+
+        for (const ev of [...state.weekly, ...state.dated]) {
+            if (removeIds.has(ev.detachedFrom)) ev.detachedFrom = keepId;
+        }
+
+        state.weekly = state.weekly.filter(ev => !removeIds.has(ev.id));
         save(); rerender();
     }
 
@@ -368,6 +706,7 @@ Calendar.cmd = (() => {
             const eventId = state.weekly[wi].id;
             state.weekly.splice(wi, 1);
             removeLengthOverrides(state, eventId);
+            removeEventAccents(state, eventId);
             save(); rerender(); return;
         }
         const di = state.dated.findIndex(e => e.name === name);
@@ -375,6 +714,7 @@ Calendar.cmd = (() => {
             const eventId = state.dated[di].id;
             state.dated.splice(di, 1);
             removeLengthOverrides(state, eventId);
+            removeEventAccents(state, eventId);
             save(); rerender(); return;
         }
         throw new Error(`event not found: ${name}`);
@@ -387,6 +727,77 @@ Calendar.cmd = (() => {
             if (Object.keys(state.lengthOverrides[date]).length === 0)
                 delete state.lengthOverrides[date];
         }
+    }
+
+    function renameTemplate(args) {
+        if (args.length !== 2)
+            throw new ParseError(`usage: mvt <template> <new>`);
+        const [oldName, newNameArg] = args;
+        const state = getState();
+        const template = state.templates[oldName];
+        if (!template) throw new Error(`template not found: ${oldName}`);
+        const newName = parseName(newNameArg);
+        if (newName === oldName) return;
+        if (state.templates[newName]) throw new Error(`template already exists: ${newName}`);
+
+        delete state.templates[oldName];
+        state.templates[newName] = template;
+        if (Object.prototype.hasOwnProperty.call(template, 'name')) template.name = newName;
+
+        for (const ev of [...state.weekly, ...state.dated]) {
+            if (ev.template === oldName) ev.template = newName;
+        }
+
+        // Keep privilege with the renamed template only; drop any stale entry
+        // that happened to use the destination name.
+        if (Array.isArray(state.privileged)) {
+            const wasPrivileged = state.privileged.includes(oldName);
+            const next = state.privileged.filter(entry => entry !== oldName && entry !== newName);
+            if (wasPrivileged) next.push(newName);
+            state.privileged = next;
+        }
+
+        save(); rerender();
+    }
+
+    function locationInUse(state, location) {
+        if (Object.values(state.templates || {}).some(t => t && t.location === location))
+            return true;
+        if ([...state.weekly, ...state.dated].some(ev => ev.location === location || ev.go === location))
+            return true;
+        return Object.keys(state.distances || {}).some(key => key.split('|').includes(location));
+    }
+
+    function renameLocation(args) {
+        if (args.length !== 2)
+            throw new ParseError(`usage: mvloc <old> <new>`);
+        const [oldArg, newArg] = args;
+        const oldName = parseLocation(oldArg);
+        const newName = parseLocation(newArg);
+        const state = getState();
+        if (!locationInUse(state, oldName)) throw new Error(`location not found: ${oldName}`);
+        if (oldName === newName) return;
+        if (locationInUse(state, newName)) throw new Error(`location already exists: ${newName}`);
+
+        for (const template of Object.values(state.templates || {})) {
+            if (template && template.location === oldName) template.location = newName;
+        }
+        for (const ev of [...state.weekly, ...state.dated]) {
+            if (ev.location === oldName) ev.location = newName;
+            if (ev.go === oldName) ev.go = newName;
+        }
+        if (state.distances) {
+            const next = {};
+            for (const [key, minutes] of Object.entries(state.distances)) {
+                const [a, b] = key.split('|');
+                const renamedA = a === oldName ? newName : a;
+                const renamedB = b === oldName ? newName : b;
+                next[distanceKey(renamedA, renamedB)] = minutes;
+            }
+            state.distances = next;
+        }
+
+        save(); rerender();
     }
 
     function deleteTemplate(args) {
@@ -532,15 +943,12 @@ Calendar.cmd = (() => {
         if (!eventOccursOnDate(ev, date))
             throw new Error(`event does not occur on ${date}: ${eventName}`);
 
-        const name = nameStr ? parseEventName(nameStr) : nextDetachedName(state, ev.name);
-        if (findEvent(name)) throw new Error(`event name already used: ${name}`);
+        const requestedName = nameStr ? parseEventName(nameStr) : nextDetachedName(state, ev.name);
 
         const template = ev.template && state.templates[ev.template];
         const location = template ? template.location : ev.location;
         const { start, end } = resolvedOccurrence(ev, date);
-        const detached = {
-            id: nextEventId(),
-            name,
+        const base = {
             date,
             start,
             end,
@@ -548,18 +956,21 @@ Calendar.cmd = (() => {
             color: Calendar.randomColor(),
             detachedFrom: ev.id,
         };
-
-        if (ev.dnb === true || template?.dnb === true) detached.dnb = true;
+        if (ev.dnb === true || template?.dnb === true) base.dnb = true;
+        if (ev.go) base.go = ev.go;
         const jsDay = new Date(`${date}T00:00:00`).getDay();
         const dow = jsDay === 0 ? 7 : jsDay;
         const alarmOn = ev.days ? ev.alarms?.[dow] === true : ev.alarm === true;
-        if (alarmOn) detached.alarm = true;
+        if (alarmOn) base.alarm = true;
 
-        if (!state.overrides) state.overrides = {};
-        if (!Array.isArray(state.overrides[date])) state.overrides[date] = [];
-        if (!state.overrides[date].includes(ev.id)) state.overrides[date].push(ev.id);
-        state.dated.push(detached);
-        save(); rerender();
+        withFreeEventName(requestedName, finalName => {
+            const detached = { id: nextEventId(), name: finalName, ...base };
+            if (!state.overrides) state.overrides = {};
+            if (!Array.isArray(state.overrides[date])) state.overrides[date] = [];
+            if (!state.overrides[date].includes(ev.id)) state.overrides[date].push(ev.id);
+            state.dated.push(detached);
+            save(); rerender();
+        });
     }
 
     function reattachEvent(args) {
@@ -706,6 +1117,7 @@ Calendar.cmd = (() => {
             `  time       ${fmtTime(ev.start)} - ${fmtTime(ev.start + duration)}`,
             ...(ev.stopDate ? [`  stops      ${ev.stopDate}`] : []),
             `  location   ${location}`,
+            ...(ev.go ? [`  go         ${ev.go}  (after event)`] : []),
             `  color      ${colorLine}`,
         ].join('\n');
         window.devConsole.print(lines);
@@ -790,41 +1202,59 @@ Calendar.cmd = (() => {
         ));
     }
 
-    function addOverride(args) {
-        const state = getState();
-        if (!state.overrides) state.overrides = {};
-        if (args.length === 0) throw new ParseError(`usage: or <date|range> [events...]`);
-        
-        const dateArg = args[0];
-        const evNames = args.slice(1);
-        
-        let dates = [];
-        if (dateArg.includes('-')) {
-            const [startStr, endStr] = dateArg.split('-');
-            const startISO = parseDate('d' + startStr);
-            const endISO = parseDate('d' + endStr);
-            
+    // Parse an override selector: comma-separated single date tokens and/or
+    // inclusive day ranges. Tokens use the same compact forms as add ('.',
+    // '+', '+N', weekday 1-7, <day><month>, legacy DDMM/DDMMYY). Every date
+    // must be unique across the whole expression; validation is complete
+    // before the caller mutates any state.
+    function parseOverrideDates(arg) {
+        const seen = new Set();
+        const dates = [];
+        for (const clause of arg.split(',')) {
+            if (!clause) throw new ParseError(`invalid date selector: '${arg}'`);
+            const parts = clause.split('-');
+            if (parts.length > 2 || parts.some(p => !p))
+                throw new ParseError(`invalid date range: '${clause}'`);
+            const startISO = parseDate(parts[0]);
+            const endISO = parts.length === 2 ? parseDate(parts[1]) : startISO;
+            if (startISO > endISO)
+                throw new Error(`start date must be before end date: '${clause}'`);
+
             const [sy, sm, sd] = startISO.split('-').map(Number);
             const [ey, em, ed] = endISO.split('-').map(Number);
-            
-            let curr = new Date(sy, sm - 1, sd);
             const end = new Date(ey, em - 1, ed);
-            
-            if (curr > end) throw new Error('start date must be before end date');
-            
+            const curr = new Date(sy, sm - 1, sd);
             while (curr <= end) {
-                dates.push(fmtDateISO(curr));
+                const iso = fmtDateISO(curr);
+                if (seen.has(iso)) throw new Error(`overlapping dates: ${iso}`);
+                seen.add(iso);
+                dates.push(iso);
                 curr.setDate(curr.getDate() + 1);
             }
-        } else {
-            dates.push(parseDate('d' + dateArg));
+        }
+        return dates;
+    }
+
+    function addOverride(args) {
+        const state = getState();
+        if (args.length === 0) throw new ParseError(`usage: or <date|range,...> [events...]`);
+
+        const [dateArg, ...evNames] = args;
+
+        // Validate the selector, every event name and all computed overrides
+        // before touching state, so a bad argument changes nothing.
+        const dates = parseOverrideDates(dateArg);
+        const targetIds = [];
+        for (const name of evNames) {
+            const ev = findEvent(name);
+            if (!ev) throw new Error(`event not found: ${name}`);
+            targetIds.push(ev.id);
         }
 
+        const additions = new Map();
         for (const dStr of dates) {
-            if (!state.overrides[dStr]) state.overrides[dStr] = [];
-            const existing = new Set(state.overrides[dStr]);
-            
-            if (evNames.length === 0) {
+            const existing = new Set(state.overrides?.[dStr] || []);
+            if (targetIds.length === 0) {
                 // Disable all recurring events currently scheduled for this day
                 for (const ev of state.weekly) {
                     if (eventOccursOnDate(ev, dStr)) existing.add(ev.id);
@@ -833,17 +1263,15 @@ Calendar.cmd = (() => {
                     if ((ev.yearly || ev.monthly) && eventOccursOnDate(ev, dStr)) existing.add(ev.id);
                 }
             } else {
-                // Disable specific events
-                for (const name of evNames) {
-                    const ev = findEvent(name);
-                    if (!ev) throw new Error(`event not found: ${name}`);
-                    existing.add(ev.id);
-                }
+                for (const id of targetIds) existing.add(id);
             }
-            state.overrides[dStr] = [...existing];
-            if (state.overrides[dStr].length === 0) {
-                delete state.overrides[dStr];
-            }
+            additions.set(dStr, [...existing]);
+        }
+
+        if (!state.overrides) state.overrides = {};
+        for (const [dStr, ids] of additions) {
+            if (ids.length === 0) delete state.overrides[dStr];
+            else state.overrides[dStr] = ids;
         }
         save(); rerender();
     }
@@ -949,6 +1377,7 @@ Calendar.cmd = (() => {
         state.dated = [];
         state.overrides = {};
         state.lengthOverrides = {};
+        state.accents = {};
         state.privileged = [];
         save();
         rerender();
@@ -958,7 +1387,8 @@ Calendar.cmd = (() => {
         addDistance, addTemplate, addEvent, addCompact, addTemplated, addTemplatedCompact,
         item,
         stopEvent,
-        renameEvent,
+        moveEvent, setAccent, setGo, mergeEvents,
+        renameTemplate, renameLocation,
         deleteEvent, deleteTemplate, setView, setDays,
         setYear,
         printEvent, printTemplate, printDistances,

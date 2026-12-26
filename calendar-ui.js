@@ -2,7 +2,7 @@
 
 (() => {
     const {
-        VERSION, replaceState, save, getState, getMondayOf,
+        VERSION, replaceState, captureUndo, save, getState, getMondayOf,
         getWeekStart, setWeekStart, fmtDateISO,
     } = Calendar;
 
@@ -63,6 +63,7 @@
             try {
                 const parsed = JSON.parse(reader.result);
                 if (!parsed || parsed.version !== VERSION) throw new Error('bad data');
+                captureUndo();
                 replaceState(parsed);
                 save();
                 goToday();
@@ -184,9 +185,9 @@
                 });
         });
         document.getElementById('cal-dump').addEventListener('click', () => {
-            if (window.confirm("are you sure you want to delete ALL calendar data? this cannot be undone.")) {
+            if (window.confirm("are you sure you want to delete ALL calendar data? this can be undone with 'undo'.")) {
                 Calendar.cmd.dumpAll();
-                window.devConsole.print('all data dumped.', 'error'); // Optional: print to console so you see it
+                window.devConsole.print('all data dumped.'); // Optional: print to console so you see it
             }
         });
 

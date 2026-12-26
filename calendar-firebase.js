@@ -181,6 +181,7 @@ Calendar.firebase = (() => {
         const normalizedGoals = goalsSnapshot.exists()
             ? Goals.normalizeState(goalsSnapshot.val())
             : null;
+        Calendar.captureUndo(true);
         Calendar.replaceState(normalized);
         Calendar.save();
         if (normalizedGoals) Goals.replaceState(normalizedGoals);

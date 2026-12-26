@@ -272,6 +272,12 @@
     position: relative;
 }
 .cal-head.is-today { color: var(--cal-accent); font-weight: 600; }
+.cal-head.has-accent {
+    color: var(--cal-head-accent, var(--cal-accent));
+    color: color-mix(in srgb, var(--cal-head-accent, var(--cal-accent)) 62%, #8ea3c4);
+    background: color-mix(in srgb, var(--cal-head-accent, var(--cal-accent)) 12%, transparent);
+    font-weight: 600;
+}
 .cal-head-corner {
     display: grid;
     place-items: center;
@@ -491,7 +497,27 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     align-items: center;
     overflow: hidden;
 }
-.cal-event-travel-label {
+.cal-event-go {
+    width: 100%;
+    flex-shrink: 0;
+    background:
+        repeating-linear-gradient(
+            45deg,
+            rgba(255,255,255,0.32) 0px,
+            rgba(255,255,255,0.32) 3px,
+            transparent 3px,
+            transparent 8px
+        ),
+        var(--cal-travel);
+    opacity: 0.92;
+    position: relative;
+    border-top: 1px dashed rgba(0, 26, 46, 0.35);
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+}
+.cal-event-travel-label,
+.cal-event-go-label {
     font-family: var(--cal-mono);
     font-size: 10px;
     color: var(--cal-travel-ink);
@@ -831,7 +857,8 @@ body.has-unsynced-changes:not(.is-firebase-syncing) .cal-head-status-mark::after
     .cal-event-time {
         font-size: 9px;
     }
-    .cal-event-travel-label {
+    .cal-event-travel-label,
+    .cal-event-go-label {
         font-size: 9px;
     }
     .cal-event-tooltip {

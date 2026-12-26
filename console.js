@@ -30,6 +30,8 @@ class DevConsole extends HTMLElement {
         this.pendingPrompt = null;
         this.outputHandler = null;
         this.fallbackCommand = null;
+        this.errorCount = 0;
+        this.lastCommandFailed = false;
 
         this.commands = {};
         this.commandHistory = this._loadCommandHistory();
@@ -95,9 +97,13 @@ class DevConsole extends HTMLElement {
                     if (cmd) {
                         execute(cmd);
                         this._recordCommand(cmd);
+                        // Keep the typed text after an error so it can be fixed
+                        // and re-run; successful commands clear the input.
+                        if (!this.lastCommandFailed) input.value = '';
+                    } else {
+                        input.value = '';
                     }
                     this.historyIndex = this.commandHistory.length;
-                    input.value = '';
                 }
                 else if (e.key === 'ArrowUp') {
                     e.preventDefault();
@@ -347,6 +353,7 @@ class DevConsole extends HTMLElement {
     }
 
     print(text, type = 'output') {
+        if (type === 'error') this.errorCount++;
         if (this.outputHandler && type !== 'input') {
             this.outputHandler(text, type);
             return;
@@ -368,39 +375,171 @@ class DevConsole extends HTMLElement {
         this.commands[name.toLowerCase()] = fn;
     }
 
-    execute(rawCmd) {
-        this.print(`] ${rawCmd}`, 'input');
-        const parts = rawCmd.split(/\s+/);
+    printError(message) {
+        this.print(`error: ${message}`, 'error');
+    }
+
+    _parseChain(rawCmd) {
+        if (!rawCmd.includes('&')) return [[rawCmd.trim()]];
+        const pieces = rawCmd.split(/\s*(&&|&)\s*/);
+        const transactions = [[]];
+        let needCommand = true;
+        for (const piece of pieces) {
+            if (piece === '&&' || piece === '&') {
+                if (needCommand)
+                    throw new Error(`invalid chain: unexpected '${piece}'`);
+                if (piece === '&') transactions.push([]);
+                needCommand = true;
+                continue;
+            }
+            const text = piece.trim();
+            if (!text) throw new Error('invalid chain: empty command');
+            transactions[transactions.length - 1].push(text);
+            needCommand = false;
+        }
+        if (needCommand) {
+            const trailing = rawCmd.trim().endsWith('&&') ? '&&' : '&';
+            throw new Error(`invalid chain: trailing '${trailing}'`);
+        }
+        return transactions;
+    }
+
+    _runCommand(rawCmd) {
+        const parts = rawCmd.trim().split(/\s+/);
         const name  = parts[0].toLowerCase();
         const args  = parts.slice(1);
-
-        if (this.pendingPrompt) {
-            if (name === 'y' || name === 'n') {
-                const cb = this.pendingPrompt;
-                this.pendingPrompt = null;
-                try { cb(name === 'y'); }
-                catch (err) { this.print(`error: ${err.message}`, 'error'); }
-            } else {
-                this.print(`expected 'y' or 'n'`, 'error');
-            }
-            return;
-        }
-
         const cmd = this.commands[name];
         if (!cmd) {
             if (this.fallbackCommand) {
                 try {
-                    if (this.fallbackCommand(name, args, rawCmd) === true) return;
+                    if (this.fallbackCommand(name, args, rawCmd) === true) return undefined;
                 } catch (err) {
-                    this.print(`error: ${err.message}`, 'error');
-                    return;
+                    this.printError(err?.message || String(err));
+                    return undefined;
                 }
             }
-            this.print(`invalid command: '${name}'`, 'error');
-            return;
+            this.printError(`invalid command: '${name}'`);
+            return undefined;
         }
         try { return cmd(...args); }
-        catch (err) { this.print(`error: ${err.message}`, 'error'); }
+        catch (err) {
+            this.printError(err?.message || String(err));
+            return undefined;
+        }
+    }
+
+    _answerPrompt(rawCmd) {
+        const name = rawCmd.trim().split(/\s+/)[0].toLowerCase();
+        if (name === 'y' || name === 'n') {
+            const cb = this.pendingPrompt;
+            this.pendingPrompt = null;
+            try { cb(name === 'y'); }
+            catch (err) { this.printError(err?.message || String(err)); }
+        } else {
+            this.printError(`expected 'y' or 'n'`);
+        }
+    }
+
+    // Run a chain transaction by transaction. A failure rolls back only the
+    // current transaction (the commands joined to it with &&) and halts the
+    // remaining chain; earlier & transactions stay applied.
+    _runChain(state) {
+        while (state.txIndex < state.transactions.length) {
+            const tx = state.transactions[state.txIndex];
+            if (!state.snapshot && typeof this.beginTransaction === 'function') {
+                state.snapshot = this.beginTransaction();
+            }
+            while (state.cmdIndex < tx.length) {
+                const errorsBefore = this.errorCount;
+                this._runCommand(tx[state.cmdIndex]);
+                if (this.errorCount !== errorsBefore) {
+                    this._failChain(state);
+                    return;
+                }
+                if (this.pendingPrompt) {
+                    this._awaitChainPrompt(state);
+                    return;
+                }
+                state.cmdIndex++;
+            }
+            if (state.snapshot && typeof this.commitTransaction === 'function') {
+                this.commitTransaction(state.snapshot);
+            }
+            state.snapshot = null;
+            state.txIndex++;
+            state.cmdIndex = 0;
+        }
+    }
+
+    // A command asked for y/n mid-chain. Pause until it is answered, then
+    // either roll back the transaction or continue where the chain stopped.
+    _awaitChainPrompt(state) {
+        const promptCallback = this.pendingPrompt;
+        this.pendingPrompt = (yes) => {
+            const errorsBefore = this.errorCount;
+            try { promptCallback(yes); }
+            catch (err) { this.printError(err?.message || String(err)); }
+            if (this.errorCount !== errorsBefore) {
+                this.pendingPrompt = null;
+                this._failChain(state);
+                return;
+            }
+            if (this.pendingPrompt) {
+                this._awaitChainPrompt(state);
+                return;
+            }
+            state.cmdIndex++;
+            this._runChain(state);
+        };
+    }
+
+    _failChain(state) {
+        let rolledBack = false;
+        if (state.snapshot && typeof this.rollbackTransaction === 'function') {
+            try {
+                this.rollbackTransaction(state.snapshot);
+                rolledBack = true;
+            } catch (err) {
+                this.printError(err?.message || String(err));
+            }
+        }
+        state.snapshot = null;
+        this.pendingPrompt = null;
+        this.print(rolledBack ? 'transaction rolled back.' : 'chain halted.', 'output');
+    }
+
+    execute(rawCmd) {
+        const errorsBefore = this.errorCount;
+        let result;
+        this.print(`] ${rawCmd}`, 'input');
+        try {
+            if (this.pendingPrompt) {
+                this._answerPrompt(rawCmd);
+            } else {
+                let transactions;
+                try {
+                    transactions = this._parseChain(rawCmd);
+                } catch (err) {
+                    this.printError(err?.message || String(err));
+                    return undefined;
+                }
+                if (transactions.length === 1 && transactions[0].length === 1) {
+                    result = this._runCommand(transactions[0][0]);
+                } else {
+                    this._runChain({
+                        transactions,
+                        txIndex: 0,
+                        cmdIndex: 0,
+                        snapshot: null,
+                    });
+                }
+            }
+        } catch (err) {
+            this.printError(err?.message || String(err));
+        } finally {
+            this.lastCommandFailed = this.errorCount !== errorsBefore;
+        }
+        return result;
     }
 
     executeMobile(rawCmd) {

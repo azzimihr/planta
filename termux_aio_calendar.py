@@ -2,11 +2,15 @@
 """Synchronize the calendar snapshot and materialize the next 23 hours of alarms."""
 
 import argparse
+import calendar as month_calendar
+import copy
 import datetime as dt
 import getpass
 import hashlib
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -19,6 +23,11 @@ from pathlib import Path
 FIREBASE_PATH = "calendar"
 WINDOW_HOURS = 23
 STATE_VERSION = 1
+DEFAULT_VIEW = {
+    "startHour": 4,
+    "endHour": 22,
+    "visibleDays": [1, 2, 3, 4, 5, 6, 7],
+}
 
 ROOT = Path(os.environ.get("HOME", ".")) / ".aio-calendar"
 CURRENT_FILE = ROOT / "current.json"
@@ -78,34 +87,95 @@ def canonical_hash(value):
 
 
 def validate_calendar(value):
-    if not isinstance(value, dict) or value.get("version") != STATE_VERSION:
+    version = value.get("version") if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or isinstance(version, bool)
+            or version != STATE_VERSION):
         raise ValueError("unsupported calendar version")
-    for field in ("templates", "overrides", "lengthOverrides", "distances"):
-        field_value = value.get(field)
-        if not isinstance(field_value, dict):
-            if field == "templates" and isinstance(field_value, list):
-                converted = {}
-                for item in field_value:
-                    if isinstance(item, dict) and isinstance(item.get("name"), str):
-                        converted[item["name"]] = item
-                value[field] = converted
-            else:
-                value[field] = {}
-    if not isinstance(value.get("weekly"), list) or not isinstance(value.get("dated"), list):
-        raise ValueError("weekly and dated must be arrays")
-    for field in ("weekly", "dated"):
-        value[field] = [item for item in value[field] if isinstance(item, dict)]
-        for event in value[field]:
+    source = copy.deepcopy(value)
+    normalized = {
+        "version": STATE_VERSION,
+        "distances": {},
+        "templates": {},
+        "weekly": [],
+        "dated": [],
+        "overrides": {},
+        "lengthOverrides": {},
+        "accents": {},
+        "privileged": [],
+        "view": copy.deepcopy(DEFAULT_VIEW),
+    }
+    normalized.update(source)
+
+    def dict_field(name):
+        field = source.get(name)
+        return field if isinstance(field, dict) else {}
+
+    def list_field(name):
+        field = source.get(name)
+        return field if isinstance(field, list) else []
+
+    normalized["distances"] = dict_field("distances")
+    templates = source.get("templates")
+    if isinstance(templates, dict):
+        normalized["templates"] = templates
+    elif isinstance(templates, list):
+        converted = {}
+        for template in templates:
+            if isinstance(template, dict) and isinstance(template.get("name"), str):
+                converted[template["name"]] = template
+        normalized["templates"] = converted
+    else:
+        normalized["templates"] = {}
+    normalized["weekly"] = [
+        event for event in list_field("weekly") if isinstance(event, dict)
+    ]
+    normalized["dated"] = [
+        event for event in list_field("dated") if isinstance(event, dict)
+    ]
+    normalized["overrides"] = dict_field("overrides")
+    normalized["lengthOverrides"] = dict_field("lengthOverrides")
+    normalized["accents"] = dict_field("accents")
+    privileged = source.get("privileged")
+    normalized["privileged"] = [
+        name for name in privileged if isinstance(name, str)
+    ] if isinstance(privileged, list) else []
+    view = source.get("view")
+    if isinstance(view, dict):
+        merged_view = copy.deepcopy(DEFAULT_VIEW)
+        merged_view.update(view)
+        normalized["view"] = merged_view
+    else:
+        normalized["view"] = copy.deepcopy(DEFAULT_VIEW)
+
+    for template in normalized["templates"].values():
+        if not isinstance(template, dict):
+            continue
+        if not isinstance(template.get("items"), list):
+            template["items"] = []
+        if "color" not in template:
+            template["color"] = None
+        if "duration" not in template:
+            template["duration"] = None
+        template["dnb"] = template.get("dnb") is True
+
+    for event in normalized["weekly"] + normalized["dated"]:
+        if event.get("template"):
+            event.pop("color", None)
+        days = event.get("days")
+        if isinstance(days, list) or days:
             alarms = event.get("alarms")
             if isinstance(alarms, list):
                 event["alarms"] = {
-                    str(index): enabled
+                    str(index): enabled is True
                     for index, enabled in enumerate(alarms)
-                    if index > 0 and enabled is True
+                    if enabled is True
                 }
-            elif alarms is not None and not isinstance(alarms, dict):
+            elif not isinstance(alarms, dict):
                 event["alarms"] = {}
-    return value
+        else:
+            event["alarm"] = event.get("alarm") is True
+    normalized["version"] = STATE_VERSION
+    return normalized
 
 
 def request_json(url, method="GET", body=None, headers=None):
@@ -194,61 +264,176 @@ def save_firebase_snapshot(incoming):
     return True
 
 
+def is_number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
 def parse_time(value):
-    if not isinstance(value, int) or value < 0 or value >= 24 * 60:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("invalid event start")
-    return value
+    if not math.isfinite(value) or int(value) != value:
+        raise ValueError("invalid event start")
+    minutes = int(value)
+    if minutes < 0 or minutes >= 24 * 60:
+        raise ValueError("invalid event start")
+    return minutes
+
+
+def is_leap_year(year):
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+def event_occurs_on_date(event, date):
+    """Mirror calendar-core.js eventOccursOnDate()."""
+    iso = date.isoformat()
+    stop_date = event.get("stopDate")
+    if isinstance(stop_date, str) and stop_date and iso >= stop_date:
+        return False
+    year, month, day = date.year, date.month, date.day
+
+    if event.get("monthly"):
+        month_day = event.get("monthDay")
+        if (isinstance(month_day, bool) or not isinstance(month_day, int)
+                or month_day < 1 or month_day > 31):
+            return False
+        last_day = month_calendar.monthrange(year, month)[1]
+        return day == min(month_day, last_day)
+
+    days = event.get("days")
+    if isinstance(days, list) or days:
+        return isinstance(days, list) and date.isoweekday() in days
+
+    if not event.get("yearly"):
+        return event.get("date") == iso
+
+    annual = event.get("date")
+    if not isinstance(annual, str):
+        return False
+    match = re.match(r"^\d{4}-(\d{2})-(\d{2})$", annual)
+    if not match:
+        return False
+    annual_month = int(match.group(1))
+    annual_day = int(match.group(2))
+    if month != annual_month:
+        return False
+    if annual_month == 2 and annual_day == 29 and not is_leap_year(year):
+        return day == 28
+    return day == annual_day
+
+
+def resolve_occurrence(event, kind, templates, day_length_overrides):
+    """Apply template defaults and per-date length/time overrides."""
+    resolved = dict(event)
+    resolved["kind"] = kind
+    template_name = event.get("template")
+    template = templates.get(template_name) if isinstance(template_name, str) else None
+    if isinstance(template, dict):
+        resolved["location"] = template.get("location")
+        start = event.get("start")
+        duration = event.get("duration")
+        if duration is None:
+            duration = template.get("duration")
+        if is_number(start) and is_number(duration):
+            resolved["end"] = start + duration
+        else:
+            resolved["end"] = None
+
+    override = None
+    if isinstance(day_length_overrides, dict):
+        try:
+            override = day_length_overrides.get(event.get("id"))
+        except TypeError:
+            override = None
+    if is_number(override):
+        start = resolved.get("start")
+        if is_number(start):
+            resolved["end"] = start + override
+    elif isinstance(override, dict):
+        if is_number(override.get("start")) and is_number(override.get("end")):
+            resolved["start"] = override["start"]
+            resolved["end"] = override["end"]
+    return resolved
+
+
+def collect_occurrences(calendar, date):
+    """Resolve every event that happens on date, mirroring render collectEvents."""
+    weekly = calendar.get("weekly")
+    dated = calendar.get("dated")
+    templates = calendar.get("templates")
+    overrides = calendar.get("overrides")
+    length_overrides = calendar.get("lengthOverrides")
+    weekly = weekly if isinstance(weekly, list) else []
+    dated = dated if isinstance(dated, list) else []
+    templates = templates if isinstance(templates, dict) else {}
+    overrides = overrides if isinstance(overrides, dict) else {}
+    length_overrides = length_overrides if isinstance(length_overrides, dict) else {}
+
+    iso = date.isoformat()
+    disabled = overrides.get(iso)
+    if not isinstance(disabled, list):
+        disabled = []
+    day_length_overrides = length_overrides.get(iso)
+    if not isinstance(day_length_overrides, dict):
+        day_length_overrides = {}
+
+    out = []
+    for event in weekly:
+        if not isinstance(event, dict):
+            continue
+        if not event_occurs_on_date(event, date) or event.get("id") in disabled:
+            continue
+        out.append(resolve_occurrence(event, "weekly", templates, day_length_overrides))
+
+    for event in dated:
+        if not isinstance(event, dict):
+            continue
+        if not event_occurs_on_date(event, date):
+            continue
+        recurring = bool(event.get("yearly") or event.get("monthly"))
+        if recurring and event.get("id") in disabled:
+            continue
+        kind = "monthly" if event.get("monthly") else "yearly" if event.get("yearly") else "dated"
+        out.append(resolve_occurrence(event, kind, templates, day_length_overrides))
+
+    def sort_key(event):
+        start = safe_event_start(event)
+        kind = event.get("kind")
+        recurring = kind in ("weekly", "monthly", "yearly")
+        end = event.get("end")
+        duration = end - start if is_number(end) else 0
+        return start, 0 if recurring else 1, -duration
+
+    out.sort(key=sort_key)
+    return out
 
 
 def event_occurrences(calendar, now):
     end_of_window = now + dt.timedelta(hours=WINDOW_HOURS)
     occurrences = {}
-    overrides = calendar.get("overrides", {}) if isinstance(calendar.get("overrides"), dict) else {}
-    weekly = calendar.get("weekly", [])
-    dated = calendar.get("dated", [])
-    distances = calendar.get("distances", {}) if isinstance(calendar.get("distances"), dict) else {}
-    templates = calendar.get("templates", {}) if isinstance(calendar.get("templates"), dict) else {}
+    distances = calendar.get("distances")
+    distances = distances if isinstance(distances, dict) else {}
 
     for day_offset in range(3):
         date = (now + dt.timedelta(days=day_offset)).date()
         iso = date.isoformat()
-        dow = date.isoweekday()
-        disabled = set(overrides.get(iso, []))
-        events = []
-        alarm_events = []
-
-        for event in weekly:
-            if not isinstance(event, dict):
-                continue
-            if event.get("id") in disabled or dow not in event.get("days", []):
-                continue
-            events.append(event)
-            alarms = event.get("alarms")
-            if isinstance(alarms, dict) and alarms.get(str(dow), False):
-                alarm_events.append(event)
-
-        for event in dated:
-            if not isinstance(event, dict):
-                continue
-            if event.get("date") != iso:
-                continue
-            events.append(event)
-            if event.get("alarm") is True:
-                alarm_events.append(event)
-
-        events.sort(key=safe_event_start)
-        alarm_ids = {str(event.get("id")) for event in alarm_events}
+        events = collect_occurrences(calendar, date)
         previous_location = "dorm"
         for event in events:
-            template = templates.get(event.get("template")) if event.get("template") in templates else None
-            if isinstance(template, dict):
-                location = template.get("location")
-            else:
-                location = event.get("location")
+            location = event.get("location")
             travel = distance_minutes(distances, previous_location, location)
-            if location:
-                previous_location = location
-            if str(event.get("id")) not in alarm_ids:
+            # `go` names where we head immediately after the event, so it is
+            # the starting point for travel to whatever comes next.
+            next_location = event.get("go") or location
+            if next_location:
+                previous_location = next_location
+
+            if event.get("kind") == "weekly":
+                alarms = event.get("alarms")
+                alarm_on = isinstance(alarms, dict) and alarms.get(str(date.isoweekday())) is True
+            else:
+                alarm_on = event.get("alarm") is True
+            if not alarm_on:
                 continue
             add_occurrence(
                 occurrences,
@@ -267,7 +452,7 @@ def distance_minutes(distances, location_a, location_b):
         return 0
     key = "|".join(sorted((str(location_a), str(location_b))))
     value = distances.get(key, 0)
-    return value if isinstance(value, int) else 0
+    return value if is_number(value) else 0
 
 
 def safe_event_start(event):
@@ -280,7 +465,8 @@ def safe_event_start(event):
 def add_occurrence(target, event, iso, date, now, end_of_window, travel):
     try:
         minutes = parse_time(event["start"])
-        alarm_minutes = min(minutes - 20, minutes - travel - 10)
+        travel_minutes = travel if is_number(travel) else 0
+        alarm_minutes = min(minutes - 20, minutes - travel_minutes - 10)
         alarm_date = date
         if alarm_minutes < 0:
             alarm_minutes += 24 * 60
